@@ -55,7 +55,7 @@ async function refreshServerDraft(){
  if(!window.confirm('현재 화면의 작성 내용을 서버에 저장된 마지막 기록으로 교체할까요? 저장하지 않은 변경사항은 사라집니다.'))return;
  try{
   const v=await gasCall('lookupEinsteinStudentByCode',accessCode);
-  if(v.draft){state=cloneFromStorage(v.draft);state.studentId=verifiedStudent.studentId;state.name=verifiedStudent.name;state.position=verifiedStudent.leader?'모둠 조장':state.position;}
+  if(v.draft){state=cloneFromStorage(v.draft);state.studentId=verifiedStudent.studentId;state.name=verifiedStudent.name;state.position=state.position||'직책 없음';}
   serverRevision=Number(v.revision)||0;serverEditAllowed=!!v.canEdit;
   lastReceipt=v.receipt||'';lastFiles=Array.isArray(v.submittedFiles)?v.submittedFiles:[];
   lastServerSavedAt=v.savedAt||'';changeCounter++;editingAfterSubmit=!!(v.submitted&&state.editingSubmissionDraft);step=(v.submitted&&!editingAfterSubmit)?4:Math.min(4,Math.max(0,Number(state.resumeStep)||0));activeProjectId=state.projects.some(p=>p.id===Number(state.resumeProjectId))?Number(state.resumeProjectId):state.projects[0].id;editingAfterSubmit=false;submitReceipt=null;render();restoreLastEditedField();
@@ -70,7 +70,7 @@ window.addEventListener('einstein:verified',function(e){
  serverEditAllowed=!!v.canEdit;lastServerSavedAt=v.savedAt||'';
  state=v.draft?cloneFromStorage(v.draft):fresh();
  state.studentId=v.studentId;state.name=v.name;
- if(v.leader)state.position='모둠 조장';
+ if(v.leader && !v.draft)state.position='모둠 조장';
  editingAfterSubmit=!!(v.submitted&&state.editingSubmissionDraft);step=(v.submitted&&!editingAfterSubmit)?4:Math.min(4,Math.max(0,Number(state.resumeStep)||0));activeProjectId=state.projects.some(p=>p.id===Number(state.resumeProjectId))?Number(state.resumeProjectId):state.projects[0].id;isSaved=!!v.draft;submitReceipt=null;
  render();restoreLastEditedField();
  statusText(serverEditAllowed?(v.draft?'✓ 서버에 저장된 이전 작성 내용을 불러왔습니다'+(v.savedAt?' · '+v.savedAt:''):'처음 작성하는 학생입니다. 입력 후 약 3초면 서버에 자동저장됩니다.'):'제출 기한이 지나 읽기만 가능합니다.',!serverEditAllowed);
@@ -140,7 +140,7 @@ ${experimentHub()}
 <div id="projectList" class="experiment-edit">${projectTemplate(state.projects.find(p=>p.id===activeProjectId)||state.projects[0], state.projects.findIndex(p=>p.id===activeProjectId) < 0 ? 0 : state.projects.findIndex(p=>p.id===activeProjectId))}</div>
 <div class="experiment-bottom"><button type="button" class="btn" data-add-project="true" ${state.projects.length>=20?'disabled':''}>＋ 다른 실험도 추가하기</button><span class="hint">현재 ${state.projects.length}개 기록 중 · 최대 20개</span></div>${footer(0)}</section>`;}
 function step2(){const ev=EVIDENCES.map(([k,t,desc])=>`<div class="evidence-choice ${state.evidence.includes(k)?'selected':''}"><label class="evidence-item"><input type="checkbox" data-evidence="${k}" ${state.evidence.includes(k)?'checked':''}/><span>${esc(t)}</span></label><div class="evidence-inline-editor" data-evidence-editor="${k}" ${state.evidence.includes(k)?'':'hidden'}><div class="role-detail-title">↳ ${esc(t)} · 확인 가능한 실제 사례 <span class="req">*</span></div><p class="hint">${esc(desc)}</p>${txt(state.evidenceNotes[k]||'','자신의 행동과 그 결과가 드러나도록 적어주세요.',3,`data-evidence-note="${k}"`)}</div></div>`).join('');return `<section class="content-card">${title('03','역할과 공동체 기여','직책이나 스스로 평가한 역량보다 실제로 드러난 행동을 기록합니다.')}
-<div class="fields">${field('동아리에서 맡은 직책',`<select class="select" data-field="position">${['직책 없음','회장','부회장','모둠 조장','기타'].map(s=>`<option ${state.position===s?'selected':''}>${s}</option>`).join('')}</select>`,{hint:'직책 자체가 역량을 증명하는 것은 아닙니다.'})}</div>
+<div class="fields">${field('동아리에서 맡은 직책',`<select class="select" data-field="position">${['직책 없음','회장','부회장','모둠 조장','기타'].map(s=>`<option ${state.position===s?'selected':''}>${s}</option>`).join('')}</select>`,{hint:'기존 등록 명단과 관계없이 본인이 맡은 직책을 자유롭게 선택할 수 있습니다.'})}</div>
 ${state.position!=='직책 없음'?field('그 직책에서 실제로 한 일을 작성하세요.',txt(state.positionWork,'직책을 수행하며 실제 담당했던 일만 구체적으로 적어주세요. 특별한 사례가 없다면 그 사실을 솔직히 적어도 됩니다.',3,`data-field="positionWork"`)):''}
 <div class="mini-rule"></div>${field('올해 실제 경험한 활동의 특성을 선택하세요. (최대 3개)',`<div class="evidence-grid">${ev}</div>`,{required:true,hint:'자신에게 나타났다고 생각하는 역량을 고르는 것이 아니라, 구체적인 사례가 있는 항목만 선택하세요.'})}
 <div class="mini-rule"></div>${field('모둠 외의 동아리 활동에서 기여한 일이나 협력 경험 (선택)',txt(state.otherContribution,'활동 준비·정리, 친구의 탐구 지원, 자료 공유, 발표회 참여 등 확인 가능한 사례를 작성하세요.',3,`data-field="otherContribution"`),{hint:'개별 탐구만 진행했다면 비워도 됩니다. 갈등이나 리더십 사례를 만들어 쓸 필요는 없습니다.'})}${footer(1)}</section>`;}
