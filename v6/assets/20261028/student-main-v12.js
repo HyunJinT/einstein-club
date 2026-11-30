@@ -296,7 +296,7 @@ window.addEventListener('einstein:shared-poster-synced',function(e){
  }
 });
 function submitPanel(){
- const leader=state.position==='모둠 조장';
+ const leader=!!verifiedStudent?.leader;
  const fileList=(kind)=>uploadFiles[kind].map((f,i)=>`<div class="submission-file"><span>📎 ${esc(f.name)}</span><span>${(f.size/1048576).toFixed(1)} MB</span><button type="button" class="existing-file-remove" data-remove-new="${kind}:${i}" title="추가 파일 빼기">×</button></div>`).join('')||'<div class="hint">추가로 직접 선택한 파일이 없습니다.</div>';
  if(submitReceipt || (lastReceipt&&!editingAfterSubmit)){
   const receipt=submitReceipt||{};
@@ -347,7 +347,7 @@ async function submitApp(){
  if(!validForPdf())return;
  if(!accessCode.trim()){notify('교사가 발급한 제출코드를 입력하세요.');$('submitAccessCode')?.focus();return;}
  if(uploadFiles.report.length<1&&!lastFiles.some(f=>f.kind==='report'&&!excludedSubmittedUrls().includes(f.url))){notify('개인 최종보고서를 1개 이상 첨부하세요.');return;}
- if(state.position==='모둠 조장'&&uploadFiles.poster.length<1&&confirmedSharedPosterIds.length<1&&!lastFiles.some(f=>f.kind==='poster'&&!excludedSubmittedUrls().includes(f.url))){notify('조장은 탐구포스터 1개를 첨부해야 합니다.');return;}
+ if(verifiedStudent?.leader&&uploadFiles.poster.length<1&&confirmedSharedPosterIds.length<1&&!lastFiles.some(f=>f.kind==='poster'&&!excludedSubmittedUrls().includes(f.url))){notify('조장은 탐구포스터 1개를 첨부해야 합니다.');return;}
  const all=[...uploadFiles.report,...uploadFiles.poster];
  const kept=lastFiles.filter(f=>!excludedSubmittedUrls().includes(f.url));
  if(kept.filter(f=>f.kind==='report').length+uploadFiles.report.length>10 || kept.filter(f=>f.kind==='poster').length+uploadFiles.poster.length>5 || kept.reduce((sum,f)=>sum+Number(f.size||0),0)+all.reduce((sum,f)=>sum+f.size,0)>40*1048576){notify('기존 파일과 새 파일의 합계 제한을 초과했습니다. 보고서 10개, 포스터 5개, 총 40MB까지 가능합니다.');return;}
