@@ -72,6 +72,8 @@ main{max-width:960px;margin:0 auto;padding:26px 18px 65px}.hero{border-radius:22
 <div class="teacherControls"><div><strong>개인 최종보고서</strong><div id="teacherReportStatus" class="small"></div></div><button id="closeReportButton" class="btn danger" type="button">보고서 제출 마감</button></div>
 <div class="teacherControls" style="margin-top:10px"><div><strong>모둠별 발표자료</strong><div id="teacherPresentationStatus" class="small"></div></div><button id="closePresentationButton" class="btn danger" type="button">발표자료 제출 마감</button></div>
 <div class="info">각 항목은 개별 마감하며, 정해진 제출기한이 지나면 수동 마감 해제 후에도 새 제출은 불가능합니다. 자료의 삭제 버튼은 선택한 제출 기록과 해당 Google Drive 파일만 삭제하며 학생 PIN이나 다른 제출물은 유지합니다.</div>
+<div class="listbox"><h3>교사 대리 제출 (마감 이후 가능)</h3><div class="grid"><div class="field"><label for="proxyId">학번</label><input id="proxyId" class="input" maxlength="5" inputmode="numeric"></div><div class="field"><label for="proxyName">이름</label><input id="proxyName" class="input" maxlength="40"></div></div><div class="field"><label for="proxyCareer">희망 진로 (선택)</label><input id="proxyCareer" class="input" maxlength="150" placeholder="미입력 시 미확인"></div><div class="field"><label for="proxyFile">보고서 파일 (15MB 이하)</label><input id="proxyFile" class="input" type="file"></div><button id="proxyUpload" class="btn primary" type="button">교사 대리 제출</button><div id="proxyProgress" class="small" aria-live="polite"></div></div>
+<div class="buttonbar"><button id="zipOriginal" class="btn" type="button">원본 전체 ZIP 다운로드</button><button id="zipPdf" class="btn primary" type="button">PDF 일괄 다운로드 (변환 가능한 파일)</button></div><p class="small">HWP/HWPX 및 변환 실패 문서는 원본 ZIP에서 내려받아 한글 프로그램으로 PDF 변환하세요. PDF ZIP에는 실패 목록이 포함됩니다. 대용량은 Drive 원본 폴더에서 다운로드하세요.</p>
 <div class="field"><label for="teacherSearch">학생 검색</label><input id="teacherSearch" class="input" placeholder="학번, 이름, 진로, 모둠원 또는 연구주제로 검색"></div>
 <h3>개인별 최종 보고서 <span id="reportCount" class="status">0건</span></h3><div id="teacherReports" class="records"></div>
 <div class="divider"></div><h3>모둠별 발표자료 <span id="pptCount" class="status">0건</span></h3><div id="teacherPpts" class="records"></div>
@@ -427,6 +429,11 @@ function recordCard(title,subtitle,rec,type,recordId){
  const actions=document.createElement('div');actions.className='actions';
  const del=document.createElement('button');del.type='button';del.className='btn danger';del.textContent='이 제출물 삭제';
  del.addEventListener('click',()=>run(()=>teacherDeleteRecord(type,recordId,rec)));
+ if(type==='report'){
+  const edit=document.createElement('button');edit.type='button';edit.className='btn';edit.textContent='희망 진로 수정';
+  edit.addEventListener('click',()=>run(async()=>{const value=prompt('희망 진로',rec.career||'');if(value===null)return;const career=value.trim()||'미확인';if(career.length>150)throw Error('희망 진로는 150자 이내입니다.');const c=await ready();await c.update(c.dbRef(c.db,ROOT+'/reports/'+recordId),{career,updatedAt:kst()});await loadTeacher();tell('희망 진로 수정 완료',true);}));
+  actions.append(edit);
+ }
  actions.append(del);div.append(top,sub,fileLink(rec),actions);return div;
 }
 async function teacherDeleteRecord(type,id,rec){
@@ -474,7 +481,7 @@ function renderTeacher(){
  const accounts=Object.entries(teacherRecords.accounts).filter(([id,r])=>filtered([id,r.name].join(' ')));
  $('reportCount').textContent=Object.keys(teacherRecords.reports).length+'건';
  $('pptCount').textContent=Object.keys(teacherRecords.presentations).length+'건';
- $('teacherReports').replaceChildren(...reports.map(([id,r])=>recordCard(id+' '+r.studentName,r.career+' · '+(r.updatedAt||''),r,'report',id)));
+ $('teacherReports').replaceChildren(...reports.map(([id,r])=>recordCard(id+' '+r.studentName,r.career+' · '+(r.submittedByTeacher?'교사 대리 제출 · ':'')+(r.updatedAt||''),r,'report',id)));
  $('teacherPpts').replaceChildren(...ppts.map(([id,r])=>recordCard(r.teamTitle,id+' '+r.studentName+' · 모둠원: '+(Array.isArray(r.members)?r.members:Object.values(r.members||{})).map(m=>m.id+' '+m.name).join(', ')+' · '+(r.updatedAt||''),r,'presentation',id)));
  if(!reports.length)$('teacherReports').textContent='조회된 제출물이 없습니다.';
  if(!ppts.length)$('teacherPpts').textContent='조회된 발표자료가 없습니다.';
@@ -527,6 +534,30 @@ $('otherKind').addEventListener('click',()=>{kind=kind==='report'?'presentation'
 $('studentLogout').addEventListener('click',()=>run(async()=>{const c=await ready();await c.signOut(c.auth);goHome();}));
 $('googleLogin').addEventListener('click',()=>run(teacherLogin));
 $('teacherSearch').addEventListener('input',renderTeacher);
+$('proxyUpload').addEventListener('click',()=>run(async()=>{
+ const c=await ready(),user=c.auth.currentUser;
+ if(!user||user.isAnonymous)throw Error('교사 Google 로그인 필요');
+ const id=$('proxyId').value.trim(),name=$('proxyName').value.trim(),career=$('proxyCareer').value.trim()||'미확인',file=$('proxyFile').files[0];
+ if(!isId(id)||!name||name.length>40)throw Error('학번과 이름을 확인하세요.');
+ const problem=fileProblem(file,'report');if(problem)throw Error(problem);
+ if(teacherRecords?.reports[id])throw Error('이미 제출된 학생입니다. 기존 자료를 유지합니다.');
+ if(!confirm(id+' '+name+' 학생의 보고서를 대리 제출할까요?'))return;
+ const requestId=crypto.randomUUID();
+ $('proxyProgress').textContent='파일 전송 및 저장 확인 중';
+ const packet={action:'teacherUpload',type:'report',studentId:id,studentName:name,career,requestId,idToken:await user.getIdToken(true),fileName:file.name,fileBase64:await fileAsBase64(file)};
+ try{
+ await fetch(DRIVE_UPLOAD_WEBAPP_URL,{method:'POST',mode:'no-cors',credentials:'omit',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(packet)});
+ await pollDriveRecord('report',id,requestId);
+ $('proxyFile').value='';await loadTeacher();tell(id+' '+name+' 대리 제출 완료',true);
+ }finally{$('proxyProgress').textContent='';}
+}));
+async function downloadTeacherZip(pdfOnly){
+ const windowName='rneZip'+Date.now(),popup=window.open('about:blank',windowName);
+ if(!popup)throw Error('팝업을 허용하세요.');
+ try{const c=await ready(),user=c.auth.currentUser;if(!user||user.isAnonymous)throw Error('교사 로그인 필요');popup.document.body.textContent='비공개 ZIP 생성 중';postToDriveServer({action:'teacherZip',pdfOnly,idToken:await user.getIdToken(true)},windowName);}catch(e){popup.close();throw e;}
+}
+$('zipOriginal').addEventListener('click',()=>run(()=>downloadTeacherZip(false)));
+$('zipPdf').addEventListener('click',()=>run(()=>downloadTeacherZip(true)));
 $('closeReportButton').addEventListener('click',()=>run(()=>teacherToggle('report')));
 $('closePresentationButton').addEventListener('click',()=>run(()=>teacherToggle('presentation')));
 $('teacherLogout').addEventListener('click',()=>run(async()=>{const c=await ready();await c.signOut(c.auth);teacherRecords=null;goHome();}));
