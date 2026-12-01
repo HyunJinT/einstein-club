@@ -390,7 +390,8 @@ function teacherZip_(body) {
       const f = DriveApp.getFileById(r.file.driveId);
       if (!isSubmissionFile_(f,{type:'report',id:id})) throw new Error('파일 경로 오류');
       const ext = String(r.file.name).split('.').pop().toLowerCase();
-      const name = (id+' '+r.studentName+' R&E최종보고서').replace(/[\\/\r\n]/g,'_');
+      const career = String(r.career || '').trim() || '미확인';
+      const name = (id+' '+r.studentName+' '+career+' R&E최종보고서').replace(/[\\/:*?"<>|\r\n\t]/g,'_');
       let b = f.getBlob();
       if (body.pdfOnly && ext !== 'pdf') {
         if (ext === 'hwp' || ext === 'hwpx') throw new Error('한글 프로그램에서 PDF 변환 필요');
