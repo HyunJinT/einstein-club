@@ -42,6 +42,8 @@ function doPost(e) {
       processTeacherDeletion_(body);
       return jsonResult_({ok: true, action: 'teacherDelete'});
     }
+    if (body.action === 'teacherUpload') return jsonResult_({ok:true, requestId:processSubmission_(body).requestId});
+    if (body.action === 'teacherZip') return teacherZip_(body);
     const result = processSubmission_(body);
     return jsonResult_({ok: true, requestId: result.requestId});
   } catch (err) {
@@ -74,11 +76,18 @@ function processSubmission_(data) {
 
   // Firebase가 토큰의 서명을 검증하고 현재 학생의 PIN 세션과 일치하는지
   // Realtime Database Rules로 검증합니다. 본인 세션 외에는 조회가 거부됩니다.
+  const teacher = data.action === 'teacherUpload';
+  if (teacher) {
+    if (type !== 'report') throw new Error('교사는 개인 보고서만 대리 제출할 수 있습니다.');
+    const accounts = firebaseRead_('accounts', token) || {};
+    if (accounts[id] && accounts[id].name !== name) throw new Error('등록된 학생 이름과 일치하지 않습니다.');
+  } else {
   const sessionUid = String(data.authUid || '');
   if (!/^[a-zA-Z0-9_-]{12,130}$/.test(sessionUid)) throw new Error('Firebase UID 오류');
   const session = firebaseRead_('sessions/' + id + '/' + sessionUid, token);
   if (!session || session.name !== name) throw new Error('PIN 인증 세션이 만료되었습니다. 다시 로그인하세요.');
   ensureSubmissionOpen_(type);
+  }
 
   const recordsType = type === 'report' ? 'reports' : 'presentations';
   const old = firebaseRead_(recordsType + '/' + id, token);
@@ -86,6 +95,7 @@ function processSubmission_(data) {
     return {requestId: requestId};
   }
 
+  if (teacher && old) throw new Error('이미 제출된 보고서입니다. 기존 자료는 유지합니다.');
   const newData = {
     studentId: id,
     studentName: name,
@@ -97,6 +107,7 @@ function processSubmission_(data) {
     const career = String(data.career || '').trim();
     if (!career || career.length > 150) throw new Error('희망 진로를 입력하세요.');
     newData.career = career;
+    if (teacher) newData.submittedByTeacher = true;
   } else {
     const teamTitle = String(data.teamTitle || '').trim();
     if (!teamTitle || teamTitle.length > 150) throw new Error('연구주제를 입력하세요.');
@@ -364,4 +375,37 @@ function formatKst_() {
 function jsonResult_(value) {
   return ContentService.createTextOutput(JSON.stringify(value))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function teacherZip_(body) {
+  const token = String(body.idToken || '');
+  if (!token || token.length > 6000) throw new Error('교사 인증 필요');
+  firebaseRead_('accounts', token);
+  const records = firebaseRead_('reports', token) || {};
+  const blobs = [], failures = [];
+  let total = 0;
+  Object.keys(records).sort().forEach(function(id) {
+    const r = records[id];
+    try {
+      const f = DriveApp.getFileById(r.file.driveId);
+      if (!isSubmissionFile_(f,{type:'report',id:id})) throw new Error('파일 경로 오류');
+      const ext = String(r.file.name).split('.').pop().toLowerCase();
+      const name = (id+' '+r.studentName+' R&E최종보고서').replace(/[\\/\r\n]/g,'_');
+      let b = f.getBlob();
+      if (body.pdfOnly && ext !== 'pdf') {
+        if (ext === 'hwp' || ext === 'hwpx') throw new Error('한글 프로그램에서 PDF 변환 필요');
+        b = b.getAs('application/pdf');
+      }
+      const filename = name+'.'+(body.pdfOnly?'pdf':ext);
+      total += b.getBytes().length;
+      if (total > 40*1024*1024) throw new Error('ZIP 처리 용량 초과: 원본 폴더에서 다운로드 필요');
+      blobs.push(b.setName(filename));
+    } catch(e) { failures.push(id+' '+r.studentName+' : '+String(e.message||e)); }
+  });
+  if (failures.length) blobs.push(Utilities.newBlob(failures.join('\n'),'text/plain','변환_또는_다운로드_실패.txt'));
+  if (!blobs.length) throw new Error('다운로드할 보고서가 없습니다.');
+  const folder = getSubmissionFolder_('report').getParents().next();
+  const zip = folder.createFile(Utilities.zip(blobs,'R&E최종보고서_'+(body.pdfOnly?'PDF':'원본')+'_'+Date.now()+'.zip'));
+  const url = 'https://drive.google.com/file/d/'+zip.getId()+'/view';
+  return HtmlService.createHtmlOutput('<p>비공개 ZIP 생성 완료. 실패 '+failures.length+'건. ZIP 내부 실패 목록을 확인하세요.</p><a target="_blank" rel="noopener" href="'+url+'">ZIP 열기 / 다운로드</a><p>다운로드 후 생성된 ZIP은 필요 시 Drive에서 삭제하세요.</p>');
 }
