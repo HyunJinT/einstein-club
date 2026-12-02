@@ -1,7 +1,7 @@
 (function(){
 'use strict';
 const byId=id=>document.getElementById(id);
-let student=null,busy=false,persistentArea=null;
+let student=null,busy=false,persistentArea=null,lastList=null,expanded=false;
 function call(name,...args){
  return new Promise((resolve,reject)=>{
   if(typeof google==='undefined'||!google.script?.run){reject(Error('학생용 Apps Script에서 접속해 주세요.'));return;}
@@ -36,16 +36,31 @@ function note(message){const el=box();if(el){el.style.display='block';el.innerHT
 async function refresh(){
  if(!student||busy)return;
  const el=box();if(!el)return;
- busy=true;el.style.display='block';el.innerHTML='<strong>🔬 서버에 자동 등록된 모둠 포스터</strong><p style="font-size:12px;color:#55707c">등록된 포스터 확인 중…</p>';try{
+ busy=true;if(!lastList){el.style.display='block';el.innerHTML='<strong>🔬 서버에 자동 등록된 모둠 포스터</strong><p style="font-size:12px;color:#55707c">등록된 포스터 확인 중…</p>';}try{
   const list=await call('listEinsteinSharedPostersV15',student.studentId,student.code);
   if(!Array.isArray(list))throw Error('서버에서 올바른 포스터 목록을 받지 못했습니다.');
   window.dispatchEvent(new CustomEvent('einstein:shared-posters-updated',{detail:list}));
-  if(!list.length){el.innerHTML='<strong>🔬 서버에 자동 등록된 모둠 포스터</strong><p style="font-size:12px;line-height:1.7;color:#55707c">아직 연결된 포스터가 없습니다. 대표가 서버 등록을 마쳤다면 잠시 후 다시 확인해 주세요.</p><button type="button" data-poster-refresh style="padding:7px 10px;border:1px solid #bbdcdc;border-radius:8px;background:#fff;color:#296b70">다시 확인</button>';return;}
-  el.style.display='block';
-  el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>🔬 내 모둠 연구포스터</strong><button type="button" data-poster-refresh style="padding:7px 10px;border:1px solid #bbdcdc;border-radius:8px;background:#fff;color:#296b70">다시 확인</button></div><p style="font-size:12px;color:#55707c">모둠 대표가 서버에 등록한 포스터입니다. PDF를 확인한 다음 내 제출 서류에 포함하세요. <strong>모든 자료 최종 제출하기</strong>까지 완료해야 최종 접수됩니다.</p>'+list.map(x=>'<div style="background:white;border:1px solid #d5e6ea;border-radius:11px;padding:12px;margin:9px 0" data-poster-id="'+escapeText(x.posterId)+'"><strong>'+escapeText(x.title)+'</strong><p style="font-size:12px;color:#5d7582;line-height:1.6;margin:6px 0">연구자: '+x.members.map(m=>escapeText(m.studentId)+' '+escapeText(m.name)).join(', ')+'</p><p style="font-size:11px;color:#5d7582;margin:6px 0">확인 상태: '+(x.confirmed?'✅ 내 포스터 확인 완료 · 최종 제출/첨부 여부는 아래 목록 확인':x.rejected?'❌ 내 포스터가 아님 · 제외 선택됨 (초록색 버튼으로 변경 가능)':'⏳ 확인 전')+'</p><div style="display:flex;gap:7px;flex-wrap:wrap"><button type="button" data-poster-open="'+escapeText(x.posterId)+'" style="background:#286980;color:white;border:0;border-radius:8px;padding:9px 11px">PDF 열어보기</button><button type="button" data-poster-yes="'+escapeText(x.posterId)+'" style="background:#17837c;color:white;border:0;border-radius:8px;padding:9px 11px">'+(x.confirmed?'📎 내 제출 서류에 포함하기':'내 포스터가 맞아요 · 제출서류에 포함')+'</button><button type="button" data-poster-no="'+escapeText(x.posterId)+'" style="background:'+(x.rejected?'#ffebee':'#eff3f5')+';color:'+(x.rejected?'#a82735':'#546777')+';border:1px solid '+(x.rejected?'#e6a7b1':'#ccdbe3')+';border-radius:8px;padding:9px 11px;font-weight:'+(x.rejected?'700':'400')+'" aria-pressed="'+(x.rejected?'true':'false')+'">'+(x.rejected?'❌ 내 포스터 아님 (선택됨)':'제 것이 아니에요')+'</button></div></div>').join('');
+  lastList=list;renderList();
  }catch(err){
   note('포스터 조회 오류: '+err.message+' · 기존 개인 보고서 및 활동기록에는 영향이 없습니다.');
  }finally{busy=false;}
+}
+function renderList(){
+ const el=box(),list=lastList;
+ if(!el||!Array.isArray(list))return;
+  if(!list.length){if(!byId('einsteinSharedPosterMount')){el.style.display='none';el.innerHTML='';return;}el.innerHTML='<strong>🔬 서버에 자동 등록된 모둠 포스터</strong><p style="font-size:12px;line-height:1.7;color:#55707c">아직 연결된 포스터가 없습니다. 대표가 서버 등록을 마쳤다면 잠시 후 다시 확인해 주세요.</p><button type="button" data-poster-refresh style="padding:7px 10px;border:1px solid #bbdcdc;border-radius:8px;background:#fff;color:#296b70">다시 확인</button>';return;}
+  const pending=list.filter(x=>!x.confirmed&&!x.rejected);
+  const confirmed=list.filter(x=>x.confirmed).length;
+  const rejected=list.filter(x=>x.rejected&&!x.confirmed).length;
+  if(!expanded&&!pending.length){
+   if(!byId('einsteinSharedPosterMount')){el.style.display='none';el.innerHTML='';return;}
+   el.style.display='block';
+   el.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span style="font-size:13px;color:#24646c"><strong>✓ 모둠포스터 선택 완료</strong> · 포함 '+confirmed+'개 / 제외 '+rejected+'개</span><button type="button" data-poster-expand style="padding:7px 10px;border:1px solid #bbdcdc;border-radius:8px;background:#fff;color:#296b70">포스터 선택 변경</button></div>';
+   return;
+  }
+  const visible=expanded?list:pending;
+  el.style.display='block';
+  el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>🔬 내 모둠 연구포스터</strong><button type="button" data-poster-refresh style="padding:7px 10px;border:1px solid #bbdcdc;border-radius:8px;background:#fff;color:#296b70">다시 확인</button></div><p style="font-size:12px;color:#55707c">아직 선택하지 않은 포스터만 표시합니다. PDF를 확인한 뒤 포함 또는 제외를 선택하면 해당 항목이 사라집니다. <strong>모든 자료 최종 제출하기</strong>까지 완료해야 최종 접수됩니다.</p>'+(expanded?'<p style="font-size:12px;color:#55707c">선택 완료된 포스터도 표시 중입니다. <button type="button" data-poster-collapse style="border:1px solid #bbdcdc;border-radius:6px;background:#fff;color:#296b70;padding:5px 8px">목록 닫기</button></p>':'')+visible.map(x=>'<div style="background:white;border:1px solid #d5e6ea;border-radius:11px;padding:12px;margin:9px 0" data-poster-id="'+escapeText(x.posterId)+'"><strong>'+escapeText(x.title)+'</strong><p style="font-size:12px;color:#5d7582;line-height:1.6;margin:6px 0">연구자: '+x.members.map(m=>escapeText(m.studentId)+' '+escapeText(m.name)).join(', ')+'</p><p style="font-size:11px;color:#5d7582;margin:6px 0">확인 상태: '+(x.confirmed?'✅ 내 포스터 확인 완료 · 최종 제출/첨부 여부는 아래 목록 확인':x.rejected?'❌ 내 포스터가 아님 · 제외 선택됨 (초록색 버튼으로 변경 가능)':'⏳ 확인 전')+'</p><div style="display:flex;gap:7px;flex-wrap:wrap"><button type="button" data-poster-open="'+escapeText(x.posterId)+'" style="background:#286980;color:white;border:0;border-radius:8px;padding:9px 11px">PDF 열어보기</button><button type="button" data-poster-yes="'+escapeText(x.posterId)+'" style="background:#17837c;color:white;border:0;border-radius:8px;padding:9px 11px">'+(x.confirmed?'📎 내 제출 서류에 포함하기':'내 포스터가 맞아요 · 제출서류에 포함')+'</button><button type="button" data-poster-no="'+escapeText(x.posterId)+'" style="background:'+(x.rejected?'#ffebee':'#eff3f5')+';color:'+(x.rejected?'#a82735':'#546777')+';border:1px solid '+(x.rejected?'#e6a7b1':'#ccdbe3')+';border-radius:8px;padding:9px 11px;font-weight:'+(x.rejected?'700':'400')+'" aria-pressed="'+(x.rejected?'true':'false')+'">'+(x.rejected?'❌ 내 포스터 아님 (선택됨)':'제 것이 아니에요')+'</button></div></div>').join('');
 }
 function bytesFromBase64(base64){const binary=atob(base64),out=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);return out;}
 async function openPdf(id,button){
@@ -70,8 +85,10 @@ async function openPdf(id,button){
  finally{button.disabled=false;}
 }
 document.addEventListener('click',async e=>{
- const root=byId('einsteinLinkedPostersV15'),b=e.target.closest('[data-poster-refresh],[data-poster-open],[data-poster-yes],[data-poster-no]');
+ const root=byId('einsteinLinkedPostersV15'),b=e.target.closest('[data-poster-refresh],[data-poster-open],[data-poster-yes],[data-poster-no],[data-poster-expand],[data-poster-collapse]');
  if(!root||!b||!root.contains(b)||!student)return;
+ if(b.hasAttribute('data-poster-expand')){expanded=true;renderList();await refresh();return;}
+ if(b.hasAttribute('data-poster-collapse')){expanded=false;renderList();return;}
  if(b.hasAttribute('data-poster-refresh')){await refresh();return;}
  if(b.dataset.posterOpen){await openPdf(b.dataset.posterOpen,b);return;}
  const id=b.dataset.posterYes||b.dataset.posterNo;
@@ -103,9 +120,10 @@ document.addEventListener('click',async e=>{
   }
   if(!result?.ok)throw Error('포스터 확인 상태를 서버에 저장하지 못했습니다.');
   if(attached)window.dispatchEvent(new CustomEvent('einstein:shared-poster-synced',{detail:result}));
+  expanded=false;
   await refresh();
   const el=byId('einsteinLinkedPostersV15');
-  if(el){
+  if(el&&el.style.display!=='none'&&lastList?.some(x=>!x.confirmed&&!x.rejected)){
    const t=document.createElement('p');
    t.setAttribute('role','status');
    t.style.cssText='color:#187268;font-size:12px;font-weight:700;line-height:1.6;margin:8px 0';
@@ -132,8 +150,8 @@ document.addEventListener('click',async e=>{
  }
  finally{b.disabled=false;b.textContent=origLabel;}
 });
-window.addEventListener('einstein:step-rendered',()=>{if(!student)return;box();if(byId('einsteinSharedPosterMount'))refresh();});
+window.addEventListener('einstein:step-rendered',()=>{if(!student)return;expanded=false;box();if(lastList)renderList();if(byId('einsteinSharedPosterMount'))refresh();});
 window.addEventListener('einstein:verified',e=>{
- student=e.detail;if(!student?.studentId||!student.code)return;refresh();
+ student=e.detail;lastList=null;expanded=false;if(!student?.studentId||!student.code)return;refresh();
 });
 })();
