@@ -142,7 +142,7 @@ if(graphField){
  const note=graphField.querySelector('.hint');if(note)note.textContent='조작 변인(X축) 값과 종속 변인(Y축) 측정값을 표에 입력하세요.';
 }
 const introText=document.querySelector('.intro p');
-if(introText)introText.textContent='왼쪽에 연구 내용을 입력하면 오른쪽 A1 세로형 포스터가 자동으로 바뀝니다. 데이터는 표로 입력하여 그래프를 만들 수 있습니다. 완성 후 PDF 또는 PPTX로 저장하세요.';
+if(introText)introText.innerHTML='<strong>모둠 대표 1명만</strong> 포스터를 만들어 <strong>☁ 서버에 업로드하기</strong>로 등록하면 됩니다. 왼쪽에 입력하면 오른쪽 A1 세로형 포스터가 바로 바뀌고, 측정값은 표에 넣으면 그래프로 그려집니다. 다른 모둠원은 활동 기록 앱에서 포스터를 확인만 하면 됩니다.';
 const topTitle=document.querySelector('.appbar .right');
 if(topTitle)topTitle.textContent='A1 세로 · 2단 연구포스터';
 const previewMeta=document.querySelector('.preview-head .print-meta');
