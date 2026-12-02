@@ -129,11 +129,12 @@ function fullStudentRecordHTML(info){
  if(!st)return '<p class="hint">학생의 원문을 찾을 수 없습니다.</p>';
  const paragraphs=[
   snippet('희망 진로 분야',st.careerGoal),
+  snippet('모둠실험 기재 희망 여부',st.groupRecordPreference),
   snippet('큰 연구주제·질문',String(st.researchTheme||'')+'\n'+String(st.researchQuestion||'')),
   snippet('탐구 흐름',st.themeConnection)
  ];
  (st.projects||[]).forEach((p,i)=>{
-  paragraphs.push('<h4>실험 '+(i+1)+' · '+esc(p.title)+'</h4>');
+  paragraphs.push('<h4>'+(p.mode==='개별 탐구'?'개별 추가탐구 ':'실험 ')+(i+1)+' · '+esc(p.title)+'</h4>');
   [['탐구 형태',p.mode],['모둠·협력 학생',p.team],['실험 질문',p.question],['탐구 동기',p.motivation],
    ['가설',p.hypothesis],['실험 설계',p.design],['관찰·측정 결과',p.results],['과학적 해석',p.analysis],
    ['어려움·한계',p.challenge],['시도한 개선·제안',p.nextTry],['핵심 결과',p.summary],
