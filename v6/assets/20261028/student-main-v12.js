@@ -19,7 +19,12 @@ function statusText(message,isError){
  const el=$('serverSaveStatus');if(!el)return;
  el.textContent=message;el.style.color=isError?'#a53435':'#24646c';
  el.style.background=isError?'#fff3f2':'#f3fcfb';
+ document.querySelectorAll('[data-save-mirror]').forEach(m=>{m.textContent=message;m.style.color=isError?'#a53435':'';});
 }
+let retryTimer=null,savedChange=0;
+function hasUnsavedWork(){return !!verifiedStudent&&serverEditAllowed&&(saveInFlight||changeCounter!==savedChange);}
+// 서버 저장 전 창을 닫거나 새로고침하면 브라우저가 한 번 더 확인합니다.
+window.addEventListener('beforeunload',e=>{if(hasUnsavedWork()){e.preventDefault();e.returnValue='';}});
 function scheduleServerSave(){
  if(!verifiedStudent||!serverEditAllowed||submitBusy)return;
  clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveToServer(false),2600);
@@ -34,16 +39,22 @@ async function saveToServer(manual){
  statusText('Google 서버에 저장 중…');
  try{
   const result=await gasCall('saveEinsteinDraftV10',accessCode,snapshot,serverRevision);
-  serverRevision=result.revision;lastServerSavedAt=result.savedAt;saveError=false;
+  serverRevision=result.revision;lastServerSavedAt=result.savedAt;saveError=false;savedChange=seq;clearTimeout(retryTimer);
   if(seq===changeCounter){isSaved=true;statusText('✓ 서버 저장 완료 · '+result.savedAt+' · 다른 컴퓨터에서 이어쓰기 가능');}
   else{saveAgain=true;statusText('추가 변경 내용을 저장할 예정입니다…');}
   if(manual)notify('서버에 저장 완료되었습니다. 다른 컴퓨터에서 동일 코드로 이어 작성할 수 있습니다.');
   return true;
  }catch(e){
-  saveError=true;statusText('서버 저장 실패: '+e.message+' · 백업 파일을 보관하세요.',true);
-  if(manual)notify('서버 저장 실패: '+e.message);
+  saveError=true;
   // If a different device has saved a newer revision, never overwrite it automatically.
-  if(/다른 창이나 컴퓨터/.test(e.message))serverEditAllowed=false;
+  if(/다른 창이나 컴퓨터/.test(e.message)){
+   serverEditAllowed=false;
+   statusText('다른 창이나 기기에서 더 최근에 저장된 기록이 있어 자동저장을 멈췄습니다. 지금 화면을 지키려면 [백업 파일]을 먼저 저장한 뒤 [서버에서 불러오기]를 누르세요.',true);
+  }else{
+   statusText('서버 저장 실패: '+e.message+' · 15초 후 자동으로 다시 저장합니다. 창을 닫지 마세요.',true);
+   clearTimeout(retryTimer);retryTimer=setTimeout(()=>{if(saveError&&serverEditAllowed)saveToServer(false);},15000);
+  }
+  if(manual)notify('서버 저장 실패: '+e.message);
   return false;
  }finally{
   saveInFlight=false;if(saveAgain&&serverEditAllowed){saveAgain=false;scheduleServerSave();}
@@ -58,7 +69,7 @@ async function refreshServerDraft(){
   if(v.draft){state=cloneFromStorage(v.draft);state.studentId=verifiedStudent.studentId;state.name=verifiedStudent.name;state.position=state.position||'직책 없음';}
   serverRevision=Number(v.revision)||0;serverEditAllowed=!!v.canEdit;
   lastReceipt=v.receipt||'';lastFiles=Array.isArray(v.submittedFiles)?v.submittedFiles:[];
-  lastServerSavedAt=v.savedAt||'';changeCounter++;editingAfterSubmit=!!(v.submitted&&state.editingSubmissionDraft);step=(v.submitted&&!editingAfterSubmit)?4:Math.min(4,Math.max(0,Number(state.resumeStep)||0));activeProjectId=state.projects.some(p=>p.id===Number(state.resumeProjectId))?Number(state.resumeProjectId):state.projects[0].id;editingAfterSubmit=false;submitReceipt=null;render();restoreLastEditedField();
+  lastServerSavedAt=v.savedAt||'';changeCounter++;savedChange=changeCounter;saveError=false;editingAfterSubmit=!!(v.submitted&&state.editingSubmissionDraft);step=(v.submitted&&!editingAfterSubmit)?4:Math.min(4,Math.max(0,Number(state.resumeStep)||0));activeProjectId=state.projects.some(p=>p.id===Number(state.resumeProjectId))?Number(state.resumeProjectId):state.projects[0].id;editingAfterSubmit=false;submitReceipt=null;render();restoreLastEditedField();
   statusText(v.savedAt?'✓ 서버 기록 불러옴 · '+v.savedAt:'서버에 저장된 작성 기록이 없습니다.');
  }catch(e){statusText('서버 기록 조회 실패: '+e.message,true);}
 }
@@ -67,7 +78,7 @@ window.addEventListener('einstein:verified',function(e){
  verifiedStudent={studentId:v.studentId,name:v.name,leader:v.leader};
  accessCode=v.code; serverRevision=Number(v.revision)||0;
  lastReceipt=v.receipt||'';lastFiles=Array.isArray(v.submittedFiles)?v.submittedFiles:[];
- serverEditAllowed=!!v.canEdit;lastServerSavedAt=v.savedAt||'';
+ serverEditAllowed=!!v.canEdit;lastServerSavedAt=v.savedAt||'';savedChange=changeCounter;
  state=v.draft?cloneFromStorage(v.draft):fresh();
  state.studentId=v.studentId;state.name=v.name;
  if(v.leader && !v.draft)state.position='모둠 조장';
@@ -91,16 +102,34 @@ function restoreLastEditedField(){
  },120);
 }
 
-function makeProject(){return {id:seq++,title:'',mode:'모둠 탐구',recordPreference:'include',team:'',question:'',motivation:'',hypothesis:'',design:'',results:'',analysis:'',challenge:'',nextTry:'',summary:'',themeLink:'',roles:[],roleNotes:{}};}
-function fresh(){return {resumeStep:0,resumeProjectId:1,resumeField:null,editingSubmissionDraft:false,excludedFileUrls:[],year:'2026',studentId:'',name:'',careerGoal:'',position:'직책 없음',positionWork:'',researchTheme:'',researchQuestion:'',themeConnection:'',projects:[makeProject()],evidence:[],evidenceNotes:{},growthConcept:'',growthChange:'',followup:'',futurePlan:'',otherContribution:'',teacherNote:'',confirmed:false};}
+function makeProject(){return {id:seq++,title:'',mode:'모둠 탐구',recordPreference:'include',team:'',question:'',motivation:'',process:'',hypothesis:'',design:'',results:'',analysis:'',challenge:'',nextTry:'',summary:'',themeLink:'',roles:[],roleNotes:{}};}
+function fresh(){return {resumeStep:0,resumeProjectId:1,resumeField:null,editingSubmissionDraft:false,excludedFileUrls:[],year:'2026',studentId:'',name:'',careerGoal:'',position:'직책 없음',positionWork:'',researchTheme:'',researchQuestion:'',themeConnection:'',recordRequest:'',projects:[makeProject()],evidence:[],evidenceNotes:{},growthConcept:'',growthChange:'',followup:'',futurePlan:'',otherContribution:'',teacherNote:'',confirmed:false};}
 const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const attr=esc;const txt=(field,placeholder='',rows=3,extra='')=>`<textarea class="text-area ${rows===2?'short':''}" rows="${rows}" placeholder="${esc(placeholder)}" ${extra}>${esc(field)}</textarea>`;
 const field=(label,body,{required=false,hint='',full=false}={})=>`<div class="field ${full?'full':''}"><label class="question-label">${label}${required?'<span class="req"> *</span>':''}</label>${hint?`<p class="hint">${hint}</p>`:''}${body}</div>`;
 function notify(msg){const el=$('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3100);}
 function includedProjects(){return state.projects.filter(p=>p.recordPreference!=='exclude');}
-function projectComplete(p){return !!(p.title.trim()&&p.summary.trim()&&(p.mode==='모둠 탐구'||p.motivation.trim())&&p.roles.length&&p.roles.every(r=>(p.roleNotes[r]||'').trim()));}
-function groupRecordPreference(){return includedProjects().some(p=>p.mode!=='개별 탐구')?'모둠실험 기재 희망 (선택한 탐구만)':'모둠실험 기재 미희망 · 개별 탐구 중심';}
-function submissionRecord(){return {...state,groupRecordPreference:groupRecordPreference(),projects:includedProjects()};}
+function isIndividual(p){return p.mode==='개별 탐구';}
+function hasProcess(p){return !!String(p.process||'').trim();}
+// 개별 탐구: '탐구 과정'을 쓰면 역할 체크는 선택. 모둠 탐구: 기존처럼 역할 1개 이상 필수.
+function processOk(p){return isIndividual(p)?(hasProcess(p)||p.roles.length>0):p.roles.length>0;}
+function projectComplete(p){return !!(p.title.trim()&&p.summary.trim()&&(p.mode==='모둠 탐구'||p.motivation.trim())&&processOk(p)&&p.roles.every(r=>(p.roleNotes[r]||'').trim()));}
+function groupRecordPreference(){
+ const inc=includedProjects(),exc=state.projects.filter(p=>p.recordPreference==='exclude');
+ const g=inc.filter(p=>p.mode!=='개별 탐구').length,i=inc.filter(p=>p.mode==='개별 탐구').length;
+ const eg=exc.filter(p=>p.mode!=='개별 탐구').length,ei=exc.filter(p=>p.mode==='개별 탐구').length;
+ const kind=g&&i?'모둠 탐구 + 개별 탐구 모두 기재 희망':g?'모둠 탐구만 기재 희망':i?'개별 탐구만 기재 희망 (모둠 탐구 기재 미희망)':'기재 희망 탐구 없음';
+ const parts=[];if(g)parts.push('모둠 '+g+'건');if(i)parts.push('개별 '+i+'건');
+ const ex=[];if(eg)ex.push('모둠 '+eg+'건');if(ei)ex.push('개별 '+ei+'건');
+ return kind+(parts.length?' · 포함: '+parts.join(', '):'')+(ex.length?' · 제외: '+ex.join(', '):'');
+}
+// 기존 서버 검증(각 탐구의 역할·역할 설명 필수)과 호환: 역할을 고르지 않은 개별 탐구는
+// 학생이 직접 쓴 '탐구 과정' 원문을 '기타 역할' 설명으로 그대로 전달합니다. 자동 생성 문장 없음.
+function serverProject(p){
+ if(!isIndividual(p)||p.roles.length||!hasProcess(p))return p;
+ return {...p,roles:['기타 역할'],roleNotes:{...p.roleNotes,'기타 역할':String(p.process).trim()},rolesFromProcess:true};
+}
+function submissionRecord(){return {...state,groupRecordPreference:groupRecordPreference(),projects:includedProjects().map(serverProject)};}
 function completion(){let ticks=[!!(/^\d{5}$/.test(state.studentId)&&state.name.trim()&&state.careerGoal.trim()),!!(state.researchTheme.trim()&&state.researchQuestion.trim()&&includedProjects().length&&includedProjects().every(projectComplete)),!!(state.evidence.length&&state.evidence.every(k=>(state.evidenceNotes[k]||'').trim())),!!(state.growthConcept.trim()&&state.growthChange.trim()),!!state.confirmed];return Math.round(ticks.filter(Boolean).length/5*100);}
 function renderNav(){const err=errors();$('navSteps').innerHTML=STEPS.map((s,i)=>`<button type="button" class="nav-step ${step===i?'active':''} ${i<step&&!err.some(e=>e.step===i)?'done':''}" data-go="${i}"><span class="n">${i<step&&!err.some(e=>e.step===i)?'✓':i+1}</span><span>${esc(s)}</span></button>`).join('');$('stepTitle').textContent=STEPS[step];$('progressText').textContent=`${step+1} / 5단계`;$('progressFill').style.width=`${(step+1)*20}%`;$('completionText').innerHTML=`${isSaved?'임시저장됨':'이 기기에서 작성 중'} · <strong>${completion()}%</strong> 작성`;}
 const footer=(prev,nextLabel='다음 단계 →')=>`<div class="section-actions"><button class="btn" data-go="${prev}">${prev<0?'처음으로':'← 이전 단계'}</button>${step<4?`<button class="btn primary" data-go="${step+1}">${nextLabel}</button>`:''}</div>`;
@@ -114,11 +143,38 @@ function step0(){return `<section class="content-card">${title('01','나의 기�
  <p class="hint" style="margin:8px 0 0"><strong>포스터는 모둠별 1개만!</strong> 대표가 업로드하면 나머지 연구자는 이 앱에서 자신의 포스터를 확인만 하면 됩니다. 개인 보고서와 모둠포스터 준비 순서는 바뀌어도 괜찮습니다.</p>
 </div>
 <div class="info-box">동아리활동 특기사항을 작성하기 위한 참고자료입니다. 과장된 표현보다 실제로 한 행동과 확인 가능한 탐구 결과를 작성하세요.</div>
-<div class="fields">${field('학번',`<input class="text-input" data-field="studentId" maxlength="5" readonly aria-readonly="true" inputmode="numeric" placeholder="예: 20000" value="${attr(state.studentId)}"/>`,{required:true,hint:'숫자 5자리로 입력하세요.'})}${field('이름',`<input class="text-input" data-field="name" maxlength="20" readonly aria-readonly="true" placeholder="이름" value="${attr(state.name)}"/>`,{required:true})}</div>
+<div class="fields">${field('학번',`<input class="text-input" data-field="studentId" maxlength="5" readonly aria-readonly="true" inputmode="numeric" placeholder="예: 20000" value="${attr(state.studentId)}"/>`,{required:true,hint:'로그인한 학번이 자동으로 표시됩니다.'})}${field('이름',`<input class="text-input" data-field="name" maxlength="20" readonly aria-readonly="true" placeholder="이름" value="${attr(state.name)}"/>`,{required:true})}</div>
 <div class="career-field">${field('희망 진로 분야',`<input class="text-input" data-field="careerGoal" maxlength="150" value="${attr(state.careerGoal)}" placeholder="예: 의생명·바이오 / 화학·소재 / 기계·전자공학 / 미정"/>`,{required:true,hint:'현재 관심 있는 분야를 자유롭게 작성하세요. 정하지 않았다면 ‘미정’ 또는 ‘탐색 중’이라고 입력하세요.'})}</div>
 <div class="mini-rule"></div><h3 style="font-size:16px;margin:0 0 9px">작성 안내</h3><div class="highlight-box"><strong>좋은 답변의 기준</strong><br>① 무엇을 했는지 ② 왜 그렇게 했는지 ③ 어떤 관찰·자료를 얻었는지 ④ 그로부터 어떻게 생각이 달라졌는지를 구체적으로 작성하면 좋습니다.</div>
 <div class="privacy"><strong>개인정보·임시저장 주의</strong><br>입력 내용은 잠시 후 Google 서버에 자동저장됩니다. 상태에 '서버 저장 완료'가 나타났는지 확인하세요. 다른 컴퓨터에서도 학번과 본인 비밀번호로 로그인해 이어서 작성할 수 있습니다. 최종 제출은 '모든 자료 최종 제출하기'를 눌러 접수번호를 받아야 합니다. 로그인 비밀번호는 본인만 보관하고 공용 컴퓨터에서는 로그아웃하거나 창을 닫으세요.</div>${footer(-1)}</section>`;}
-function projectTemplate(p,index){return `<section class="subcard" data-project-card="${p.id}"><div class="subcard-head"><h3><span class="num">실험 ${index+1}</span>${p.mode==='개별 탐구'?'개별 추가탐구보고서':'모둠·연계 탐구 기록'}</h3><div class="card-tools">${state.projects.length>1?`<button type="button" class="btn danger" data-remove-project="${p.id}">삭제</button>`:''}</div></div>
+function roleListHTML(p){return `<div class="role-list">${PROJECT_ROLES.map(r=>`<div class="role-choice ${p.roles.includes(r)?'selected':''}"><label class="role-item"><input type="checkbox" data-project-role="${p.id}" value="${attr(r)}" ${p.roles.includes(r)?'checked':''}/><span>${esc(r)}</span></label><div class="role-inline-editor" data-role-editor="${p.id}" data-role="${attr(r)}" ${p.roles.includes(r)?'':'hidden'}><div class="role-detail-title">↳ 내가 실제로 수행한 일 <span class="req">*</span></div>${txt(p.roleNotes[r]||'', '내가 무엇을, 어떻게 수행했는지 구체적으로 적으세요.',2,`data-role-note="${p.id}" data-role="${attr(r)}"`)}</div></div>`).join('')}</div>`;}
+function preferenceField(p){return field('학교생활기록부 기재 참고자료 포함 여부',`<select class="select" data-project="${p.id}" data-field="recordPreference"><option value="include" ${p.recordPreference!=='exclude'?'selected':''}>기재 희망 · 최종 제출에 포함</option><option value="exclude" ${p.recordPreference==='exclude'?'selected':''}>기재 미희망 · 최종 제출에서 제외</option></select>`,{hint:'기재를 희망하지 않으면 제외를 선택하세요. 작성한 내용은 임시저장에 보존됩니다. 실제 생기부 기재는 교사가 확인하여 결정합니다.'});}
+// 개별 추가탐구: 핵심 4문항만 바로 보이고 나머지는 '상세 내용 추가'에 접어 둡니다.
+function individualTemplate(p,index){
+ const excluded=p.recordPreference==='exclude';
+ const optionalFilled=[p.team,p.themeLink,p.question,p.hypothesis,p.design,p.results,p.analysis,p.challenge,p.nextTry].some(x=>String(x||'').trim())||p.roles.length>0;
+ return `<section class="subcard individual-card" data-project-card="${p.id}"><div class="subcard-head"><h3><span class="num">실험 ${index+1}</span>개별 추가탐구보고서</h3><div class="card-tools">${state.projects.length>1?`<button type="button" class="btn danger" data-remove-project="${p.id}">삭제</button>`:''}</div></div>
+${excluded?preferenceField(p)+'<div class="info-box">이 탐구는 기재 미희망 상태입니다. 최종 활동 기록과 PDF에서 제외되며, 작성한 내용은 보존됩니다. 기재 희망으로 바꾸면 다시 표시됩니다.</div>':''}
+<div ${excluded?'hidden':''}>
+${field('탐구 주제',`<input class="text-input" data-project="${p.id}" data-field="title" value="${attr(p.title)}" placeholder="어떤 주제를 탐구했나요?"/>`,{required:true})}
+${field('탐구 계기 및 동기',txt(p.motivation,'무엇이 궁금해서 이 탐구를 시작했나요? 모둠실험에서 이어졌다면 어떤 결과나 의문이 계기가 되었는지 적어 주세요.',3,`data-project="${p.id}" data-field="motivation"`),{required:true})}
+${field('탐구 과정 및 실제 수행한 활동',txt(p.process||'','궁금한 점을 해결하기 위해 무엇을 했나요? 문헌·자료 조사, 실험, 측정, 분석 등 실제로 한 일을 순서대로 적어 주세요.',4,`data-project="${p.id}" data-field="process"`),{required:true,hint:p.roles.length?'아래 상세 내용에서 선택한 역할 설명으로도 대신할 수 있습니다.':'실험 없이 문헌·자료로 탐구했다면 그대로 적으면 됩니다.'})}
+${field('탐구 결과 및 배운 점',txt(p.summary,'탐구를 통해 무엇을 확인했고, 무엇을 새로 알게 되었나요?',3,`data-project="${p.id}" data-field="summary"`),{required:true})}
+<details class="more-research" ${optionalFilled?'open':''}><summary>＋ 가설·오차 분석·과학적 해석 등 상세 내용 추가 (선택)</summary><p class="hint">실제로 해당하는 내용이 있는 항목만 채우세요. 비워 두어도 제출할 수 있습니다.</p>
+<div class="fields">${field('탐구 형태',`<select class="select" data-project="${p.id}" data-field="mode">${['개별 탐구','모둠 탐구','모둠+개별 탐구'].map(x=>`<option ${p.mode===x?'selected':''}>${x}</option>`).join('')}</select>`)}${field('협력 학생 (있는 경우)',`<input class="text-input" data-project="${p.id}" data-field="team" value="${attr(p.team)}" placeholder="혼자 했다면 비워 두세요"/>`)}</div>
+${field('이 탐구에서 확인하고 싶었던 구체적인 질문',txt(p.question,'예: 과산화수소의 농도에 따라 효소 반응 속도가 달라질까?',2,`data-project="${p.id}" data-field="question"`))}
+${field('가설',txt(p.hypothesis,'가설을 세운 경우에만 근거와 함께 작성하세요.',2,`data-project="${p.id}" data-field="hypothesis"`))}
+${field('실험 설계와 조건',txt(p.design,'조작·종속·통제변인, 측정 방법 등',2,`data-project="${p.id}" data-field="design"`))}
+${field('관찰·측정 결과',txt(p.results,'측정값, 횟수, 단위, 그래프 경향 등',2,`data-project="${p.id}" data-field="results"`))}
+${field('결과에 대한 과학적 해석',txt(p.analysis,'과학 개념과 자료를 연결하여 작성하세요.',2,`data-project="${p.id}" data-field="analysis"`))}
+${field('한계·오차 원인',txt(p.challenge,'실제로 겪은 어려움이나 오차 원인',2,`data-project="${p.id}" data-field="challenge"`))}
+${field('개선 과정 또는 개선 제안',txt(p.nextTry,'실제로 한 개선과 앞으로의 제안을 구분해 주세요.',2,`data-project="${p.id}" data-field="nextTry"`))}
+${field('큰 연구주제와의 연결',txt(p.themeLink,'실제로 관련이 있는 경우에만 작성하세요.',2,`data-project="${p.id}" data-field="themeLink"`))}
+${field('세부 역할 선택',roleListHTML(p),{hint:'개별 탐구는 선택하지 않아도 됩니다. 선택한 역할에는 설명을 적어야 합니다.'})}
+${excluded?'':preferenceField(p)}
+</details></div>
+<div class="experiment-bottom"><button type="button" class="btn" data-add-project="individual" ${state.projects.length>=20?'disabled':''}>＋ 다른 개별 추가탐구보고서 추가</button><span class="hint" data-save-mirror>${esc($('serverSaveStatus')?.textContent||'')}</span></div></section>`;}
+function projectTemplate(p,index){if(isIndividual(p))return individualTemplate(p,index);return `<section class="subcard" data-project-card="${p.id}"><div class="subcard-head"><h3><span class="num">실험 ${index+1}</span>${p.mode==='개별 탐구'?'개별 추가탐구보고서':'모둠·연계 탐구 기록'}</h3><div class="card-tools">${state.projects.length>1?`<button type="button" class="btn danger" data-remove-project="${p.id}">삭제</button>`:''}</div></div>
 ${field('학교생활기록부 기재 참고자료 포함 여부',`<select class="select" data-project="${p.id}" data-field="recordPreference"><option value="include" ${p.recordPreference!=='exclude'?'selected':''}>기재 희망 · 최종 제출에 포함</option><option value="exclude" ${p.recordPreference==='exclude'?'selected':''}>기재 미희망 · 최종 제출에서 제외</option></select>`,{hint:'진로가 바뀌었거나 이 활동의 기재를 희망하지 않으면 제외를 선택하세요. 작성한 내용은 임시저장에 보존됩니다. 실제 생기부 기재는 교사가 확인하여 결정합니다.'})}
  ${p.recordPreference==='exclude'?'<div class="info-box">이 탐구는 기재 미희망 상태입니다. 내용을 작성하지 않아도 되며, 최종 활동 기록과 PDF에서 제외됩니다. 다른 탐구를 1개 이상 포함해 주세요. 기재 희망으로 바꾸면 기존 입력을 다시 확인할 수 있습니다.</div>':''}
  <div ${p.recordPreference==='exclude'?'hidden':''}><div class="fields">${field('실험·탐구 제목',`<input class="text-input" data-project="${p.id}" data-field="title" value="${attr(p.title)}" placeholder="예: 온도에 따른 효소 활성 비교"/>`,{required:true})}${field('탐구 형태',`<select class="select" data-project="${p.id}" data-field="mode">${['모둠 탐구','개별 탐구','모둠+개별 탐구'].map(x=>`<option ${p.mode===x?'selected':''}>${x}</option>`).join('')}</select>`,{required:true})}${field('모둠명 또는 협력 학생 (선택)',`<input class="text-input" data-project="${p.id}" data-field="team" value="${attr(p.team)}" placeholder="예: 3모둠 / 개별탐구면 생략"/>`)}</div>
@@ -137,15 +193,19 @@ ${field('실험의 한계·어려움·예상 밖 결과',txt(p.challenge,'실제
 ${field('문제 분석·개선 과정 또는 개선 제안',txt(p.nextTry,'실제로 수행한 개선과 앞으로 해 보고 싶은 제안을 구분해 주세요.',3,`data-project="${p.id}" data-field="nextTry"`))}
 </details></div></section>`;}
 function experimentHub(){return `<div class="experiment-hub" aria-label="실험별 기록 관리"><div class="experiment-hub-head"><h3>나의 실험 목록 <span class="experiment-count">${state.projects.length}개</span></h3><button type="button" class="btn" data-add-project="true" ${state.projects.length>=20?'disabled':''}>＋ 모둠 탐구 추가</button><button type="button" class="btn primary" data-add-project="individual" ${state.projects.length>=20?'disabled':''}>＋ 개별 추가탐구보고서 추가</button></div><p class="experiment-hub-note">실험을 추가하려면 위 버튼을 누르세요. 아래 실험 이름을 선택하면 해당 실험의 작성 화면으로 바뀝니다. 작성 내용은 서로 섞이지 않습니다.</p><div class="experiment-tabs" role="group" aria-label="작성할 실험 선택">${state.projects.map((p,i)=>{const ok=projectComplete(p);return `<button type="button" class="experiment-tab" data-select-project="${p.id}" aria-pressed="${(state.projects.some(x=>x.id===activeProjectId)?activeProjectId:state.projects[0].id)===p.id}" title="${attr(p.title||`실험 ${i+1}`)}"><strong>${esc('실험 '+(i+1))}${p.title?' · '+esc(p.title):''}</strong><span class="tab-sub">${p.recordPreference==='exclude'?'기재 미희망 · 제외':ok?'✓ 필수 내용 완료':'● 작성 중 / 미작성'}</span></button>`;}).join('')}</div><div class="experiment-current">현재 편집: <strong>실험 ${Math.max(1,state.projects.findIndex(p=>p.id===activeProjectId)+1)} / ${state.projects.length}</strong> · 다른 실험으로 이동해도 입력 내용은 유지됩니다.</div></div>`;}
+function recordChoicePanel(){
+ const rows=state.projects.map((p,i)=>`<div class="record-choice-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-top:1px solid #e1edf1"><span style="flex:1 1 180px"><b>실험 ${i+1}</b> · ${esc(p.title||'(제목 미입력)')} <span class="hint" style="margin:0">${esc(p.mode)}</span></span><select class="select" style="flex:0 1 230px" data-project="${p.id}" data-field="recordPreference" aria-label="실험 ${i+1} 기재 희망 여부"><option value="include" ${p.recordPreference!=='exclude'?'selected':''}>✓ 생기부 기재 희망</option><option value="exclude" ${p.recordPreference==='exclude'?'selected':''}>✕ 기재 미희망</option></select></div>`).join('');
+ return `<div class="info-box record-choice-panel" style="line-height:1.7"><strong>📝 생기부에 적히길 원하는 탐구 고르기</strong><p class="hint" style="margin:4px 0 6px">모둠 탐구만, 개별 탐구만, 모둠+개별 모두 등 원하는 대로 고를 수 있습니다. 개별 탐구는 아래 <b>＋ 개별 추가탐구보고서 추가</b>로 여러 개 넣을 수 있고, 미희망으로 바꾼 탐구도 지워지지 않고 보관됩니다.</p>${rows}<p style="margin:8px 0 0"><b>현재 선택:</b> ${esc(groupRecordPreference())}</p>${field('생기부 기재에 대한 나의 요청 (선택)',txt(state.recordRequest||'','예: 진로가 생명과학으로 바뀌어 개별 탐구 위주로 기재되길 원합니다. / 모둠 탐구는 제가 맡은 데이터 분석 역할 중심으로 적어 주세요.',2,'data-field="recordRequest"'),{hint:'위 선택만으로 설명하기 어려운 희망 사항이 있으면 적어 주세요. 선생님이 최종 기재 시 참고합니다.'})}</div>`;
+}
 function step1(){return `<section class="content-card">${title('02','통합 연구주제와 실험 기록','기재를 희망하는 탐구만 선택하세요. 모둠실험 없이 개별 추가탐구보고서만 작성해도 됩니다.')}
-<div class="theme-panel"><div class="theme-heading">◎ 1년간의 큰 연구 방향</div><p class="theme-caption">기재를 희망하는 탐구를 기준으로 연구 방향을 작성합니다. 주제가 서로 다르면 공통 주제로 억지로 묶지 말고 주요 관심 분야를 정리하세요.</p>
-${field('기재를 희망하는 탐구의 연구주제',`<input class="text-input" data-field="researchTheme" value="${attr(state.researchTheme)}" placeholder="예: 생명체의 물질대사를 변화시키는 환경 조건"/>`,{required:true,hint:'개별 탐구만 제출하는 경우 해당 주제를 적으세요. 서로 관련 없는 탐구는 주요 관심 분야를 나란히 적어도 됩니다.'})}
+${recordChoicePanel()}<div class="theme-panel"><div class="theme-heading">◎ 1년간의 큰 연구 방향</div><p class="theme-caption">기재를 희망하는 탐구를 기준으로 연구 방향을 작성합니다. 주제가 서로 다르면 공통 주제로 억지로 묶지 말고 주요 관심 분야를 정리하세요.</p>
+${field('기재를 희망하는 탐구의 연구주제',`<input class="text-input" data-field="researchTheme" value="${attr(state.researchTheme)}" placeholder="예: 생명체의 물질대사를 변화시키는 환경 조건"/>${!state.researchTheme.trim()&&includedProjects().some(p=>p.title.trim())?'<button type="button" class="btn" data-copy-theme="1" style="margin-top:7px">↳ 아래 탐구 제목을 연구주제로 가져오기</button>':''}`,{required:true,hint:'개별 탐구만 제출하는 경우 해당 주제를 적으세요. 서로 관련 없는 탐구는 주요 관심 분야를 나란히 적어도 됩니다.'})}
 ${field('위 연구주제를 관통하는 중심 연구질문',txt(state.researchQuestion,'예: 외부 환경의 변화는 생명체의 물질대사와 효소 작용에 어떤 영향을 미칠까?',3,'data-field="researchQuestion"'),{required:true,hint:'기재를 희망하는 탐구의 질문을 적으세요. 여러 분야라면 질문을 나누어 적어도 됩니다.'})}
 ${field('여러 실험이 이 주제로 이어지는 이유나 탐구의 흐름 (선택)',txt(state.themeConnection,'예: 첫 번째 실험에서는 효소의 반응 조건을, 두 번째 실험에서는 미생물의 대사 반응을 비교했다.',3,'data-field="themeConnection"'),{hint:'실제로 관련 있는 실험들을 중심으로 연결하세요. 성격이 다른 활동을 억지로 엮을 필요는 없습니다.'})}</div>
 <div class="info-box"><b>모둠실험 기록은 선택입니다.</b> 기재 미희망을 선택하면 그 실험은 작성하지 않아도 됩니다. 개별 추가탐구보고서는 각각 추가하고 동기·과정·결과를 따로 작성하세요. 최종 기록과 PDF에는 기재 희망 탐구만 들어갑니다. 기존에 작성한 통합 주제·성찰·역량 사례도 기재 희망 활동 중심으로 수정해 주세요. 모둠포스터 제출 규칙은 별도입니다.</div>
 ${experimentHub()}
 <div id="projectList" class="experiment-edit">${projectTemplate(state.projects.find(p=>p.id===activeProjectId)||state.projects[0], state.projects.findIndex(p=>p.id===activeProjectId) < 0 ? 0 : state.projects.findIndex(p=>p.id===activeProjectId))}</div>
-<div class="experiment-bottom"><button type="button" class="btn" data-add-project="individual" ${state.projects.length>=20?'disabled':''}>＋ 개별 추가탐구보고서 추가</button><span class="hint">현재 ${state.projects.length}개 기록 중 · 최대 20개</span></div>${footer(0)}</section>`;}
+<div class="experiment-bottom">${isIndividual(state.projects.find(p=>p.id===activeProjectId)||state.projects[0])?'':`<button type="button" class="btn" data-add-project="individual" ${state.projects.length>=20?'disabled':''}>＋ 개별 추가탐구보고서 추가</button>`}<span class="hint">현재 ${state.projects.length}개 기록 중 · 최대 20개</span></div>${footer(0)}</section>`;}
 function step2(){const ev=EVIDENCES.map(([k,t,desc])=>`<div class="evidence-choice ${state.evidence.includes(k)?'selected':''}"><label class="evidence-item"><input type="checkbox" data-evidence="${k}" ${state.evidence.includes(k)?'checked':''}/><span>${esc(t)}</span></label><div class="evidence-inline-editor" data-evidence-editor="${k}" ${state.evidence.includes(k)?'':'hidden'}><div class="role-detail-title">↳ ${esc(t)} · 확인 가능한 실제 사례 <span class="req">*</span></div><p class="hint">${esc(desc)}</p>${txt(state.evidenceNotes[k]||'','자신의 행동과 그 결과가 드러나도록 적어주세요.',3,`data-evidence-note="${k}"`)}</div></div>`).join('');return `<section class="content-card">${title('03','역할과 공동체 기여','기재 희망 탐구에서 실제로 드러난 행동을 기록합니다. 기재 미희망 모둠실험 대신 개별 탐구의 사례를 작성할 수 있습니다.')}
 <div class="fields">${field('동아리에서 맡은 직책',`<select class="select" data-field="position">${['직책 없음','회장','부회장','모둠 조장','기타'].map(s=>`<option ${state.position===s?'selected':''}>${s}</option>`).join('')}</select>`,{hint:'기존 등록 명단과 관계없이 본인이 맡은 직책을 자유롭게 선택할 수 있습니다.'})}</div>
 ${state.position!=='직책 없음'?field('그 직책에서 실제로 한 일을 작성하세요.',txt(state.positionWork,'직책을 수행하며 실제 담당했던 일만 구체적으로 적어주세요. 특별한 사례가 없다면 그 사실을 솔직히 적어도 됩니다.',3,`data-field="positionWork"`)):''}
@@ -162,8 +222,8 @@ function paragraph(label,value){if(!String(value||'').trim())return '';return `<
 function paperHTML(){let output=`<div class="paper"><div class="paper-head"><small>2026학년도 과학동아리 아인슈타인</small><h2>동아리 활동 기록 및 자기 성찰</h2><small>학번 ${esc(state.studentId||'미입력')} · 이름 ${esc(state.name||'미입력')} · 작성일 ${new Date().toLocaleDateString('ko-KR')}</small><div class="paper-profile"><b>희망 진로 분야</b> · ${esc(state.careerGoal.trim()||'미정')}</div></div>`;
 output+=`<section class="paper-section"><h3>00. 학생 기본 정보</h3>`+paragraph('학번',state.studentId)+paragraph('이름',state.name)+paragraph('희망 진로 분야',state.careerGoal)+'</section>';
 output+=`<section class="paper-section"><h3>01. 동아리 통합 연구주제와 중심 질문</h3>`+paragraph('1년간의 큰 연구주제',state.researchTheme)+paragraph('중심 연구질문',state.researchQuestion)+paragraph('여러 실험의 연결과 탐구 흐름',state.themeConnection)+'</section>';
-output+=`<section class="paper-section"><h3>02. 기재 희망 실험·개별 추가탐구</h3>`+paragraph('모둠실험 기재 희망 여부',groupRecordPreference());
-includedProjects().forEach((p,i)=>{output+=`<div class="paper-subhead">${i+1}. ${esc(p.title||'제목 미입력')}</div>`;output+=paragraph('탐구 형태',p.mode+(p.team?' / 모둠: '+p.team:''));output+=paragraph('주요 결과 및 배움',p.summary)+paragraph('큰 연구주제와의 연결',p.themeLink)+paragraph('이 실험의 구체적 연구질문',p.question)+paragraph('탐구 동기',p.motivation)+paragraph('가설',p.hypothesis)+paragraph('실험 설계 및 조건',p.design)+paragraph('관찰·측정 결과',p.results)+paragraph('결과 해석 및 과학적 근거',p.analysis)+paragraph('실험의 한계·어려움',p.challenge)+paragraph('분석·개선 과정',p.nextTry);output+=`<div class="paper-line"><strong>실제 수행한 역할 및 기여</strong>${p.roles.length?p.roles.map(r=>`<p>• <b>${esc(r)}</b> — ${esc(p.roleNotes[r]||'설명 미작성')}</p>`).join(''):'<p>선택한 역할 없음</p>'}</div>`;});output+='</section>';
+output+=`<section class="paper-section"><h3>02. 기재 희망 실험·개별 추가탐구</h3>`+paragraph('생기부 기재 희망 탐구',groupRecordPreference())+paragraph('생기부 기재에 대한 요청',state.recordRequest);
+includedProjects().forEach((p,i)=>{output+=`<div class="paper-subhead">${i+1}. ${esc(p.title||'제목 미입력')}</div>`;output+=paragraph('탐구 형태',p.mode+(p.team?' / 모둠: '+p.team:''));output+=paragraph('주요 결과 및 배움',p.summary)+paragraph('큰 연구주제와의 연결',p.themeLink)+paragraph('이 실험의 구체적 연구질문',p.question)+paragraph('탐구 동기',p.motivation)+paragraph('탐구 과정 및 실제 수행한 활동',p.process)+paragraph('가설',p.hypothesis)+paragraph('실험 설계 및 조건',p.design)+paragraph('관찰·측정 결과',p.results)+paragraph('결과 해석 및 과학적 근거',p.analysis)+paragraph('실험의 한계·어려움',p.challenge)+paragraph('분석·개선 과정',p.nextTry);if(!(isIndividual(p)&&!p.roles.length))output+=`<div class="paper-line"><strong>실제 수행한 역할 및 기여</strong>${p.roles.length?p.roles.map(r=>`<p>• <b>${esc(r)}</b> — ${esc(p.roleNotes[r]||'설명 미작성')}</p>`).join(''):'<p>선택한 역할 없음</p>'}</div>`;});output+='</section>';
 output+=`<section class="paper-section"><h3>03. 동아리 내 역할과 공동체 기여</h3>`+paragraph('맡은 직책',state.position)+paragraph('직책에서 수행한 일',state.positionWork);for(const k of state.evidence){const item=EVIDENCES.find(x=>x[0]===k);output+=paragraph(item?item[1]:k,state.evidenceNotes[k]);}output+=paragraph('추가적인 협력과 기여',state.otherContribution)+'</section>';
 output+=`<section class="paper-section"><h3>04. 과학적 성장과 탐구의 확장</h3>`+paragraph('새롭게 이해한 과학 개념',state.growthConcept)+paragraph('탐구 방식과 태도의 변화',state.growthChange)+paragraph('새롭게 생긴 탐구 질문',state.followup)+paragraph('후속 탐구 계획',state.futurePlan)+paragraph('추가 활동·기록',state.teacherNote)+'</section>';
 return output+`<div style="font-size:10px;color:#789; margin-top:24px;padding-top:10px;border-top:1px solid #d7e2e8">본 기록은 학생이 직접 작성한 자기 성찰 자료입니다. 학교생활기록부 기재 여부와 내용은 제출 자료 및 교사의 관찰·확인을 거쳐 결정됩니다.</div></div>`;}
@@ -181,8 +241,9 @@ function errors(){
   const pre=`실험 ${i+1}`;
   if(!p.title.trim())add(1,`${pre}: 탐구 제목을 입력하세요.`,'title',p.id);
   if(p.mode!=='모둠 탐구'&&!p.motivation.trim())add(1,`${pre}: 개별 추가탐구를 시작한 계기·동기를 작성하세요.`,'motivation',p.id);
-   if(!p.summary.trim())add(1,`${pre}: 핵심 결과나 배움을 작성하세요.`,'summary',p.id);
-  if(!p.roles.length)add(1,`${pre}: 실제 수행한 역할을 1개 이상 선택하세요.`,'',p.id,'','roles');
+  if(isIndividual(p)&&!processOk(p))add(1,`${pre}: 탐구 과정 및 실제 수행한 활동을 작성하세요.`,'process',p.id);
+   if(!p.summary.trim())add(1,`${pre}: ${isIndividual(p)?'탐구 결과 및 배운 점':'핵심 결과나 배움'}을 작성하세요.`,'summary',p.id);
+  if(!isIndividual(p)&&!p.roles.length)add(1,`${pre}: 실제 수행한 역할을 1개 이상 선택하세요.`,'',p.id,'','roles');
   p.roles.forEach(r=>{if(!(p.roleNotes[r]||'').trim())add(1,`${pre}: ‘${r}’에 대한 구체적인 설명을 입력하세요.`,'',p.id,r,'roleNote');});
  });
  if(!state.evidence.length)add(2,'실제 사례가 있는 역량·활동 특성을 1개 이상 선택하세요.','','','','evidence');
@@ -229,8 +290,8 @@ ${renderErrors()}
  <div class="section-actions"><div class="footer-actions"><button class="btn" id="printPdfBtn">▤ 텍스트 복사 가능한 PDF (인쇄)</button><button class="btn" id="downloadPdfBtn">↓ 활동 기록 PDF 저장</button></div></div>
 </details>
 </section>
-${submitPanel()}
-<section class="content-card"><button class="btn danger" id="resetBtn">작성내용 모두 삭제</button></section>`;}
+${submitPanel()}`;}
+// [2026-12-02] '작성내용 모두 삭제' 버튼 제거: 누르면 서버 초안까지 빈 내용으로 덮어써 복구할 수 없었음.
 
 function excludedSubmittedUrls(){return Array.isArray(state.excludedFileUrls)?state.excludedFileUrls:[];}
 function submittedFileCards(kind){
@@ -305,9 +366,14 @@ window.addEventListener('einstein:shared-poster-synced',function(e){
   if(verifiedStudent&&step===4&&!submitBusy)render();
  }
 });
+function newFileListHTML(kind){
+ const list=uploadFiles[kind];
+ if(!list.length)return '<div class="hint">추가로 직접 선택한 파일이 없습니다.</div>';
+ return list.map((f,i)=>`<div class="submission-file"><span>📎 ${esc(f.name)}</span><span>${(f.size/1048576).toFixed(1)} MB</span><button type="button" class="existing-file-remove" data-remove-new="${kind}:${i}" title="추가 파일 빼기">×</button></div>`).join('')+'<div class="hint">✓ 선택만 해 두면 [모든 자료 최종 제출하기]를 누를 때 함께 업로드됩니다. 아직 서버에 올라간 것은 아닙니다.</div>';
+}
 function submitPanel(){
  const leader=!!verifiedStudent?.leader;
- const fileList=(kind)=>uploadFiles[kind].map((f,i)=>`<div class="submission-file"><span>📎 ${esc(f.name)}</span><span>${(f.size/1048576).toFixed(1)} MB</span><button type="button" class="existing-file-remove" data-remove-new="${kind}:${i}" title="추가 파일 빼기">×</button></div>`).join('')||'<div class="hint">추가로 직접 선택한 파일이 없습니다.</div>';
+ const fileList=newFileListHTML;
  if(submitReceipt || (lastReceipt&&!editingAfterSubmit)){
   const receipt=submitReceipt||{};
   const reports=lastFiles.filter(f=>f.kind==='report').length;
@@ -435,8 +501,18 @@ function dirty(resetConfirm=true){
 }
 function getProject(id){return state.projects.find(x=>x.id===Number(id));}
 function handleInput(e){const t=e.target;if(t.dataset?.field==='studentId'||t.dataset?.field==='name')return;if(!t.dataset)return;state.resumeStep=step;state.resumeField={field:t.dataset.field||'',project:t.dataset.project||'',roleNote:t.dataset.roleNote||'',evidenceNote:t.dataset.evidenceNote||'',role:t.dataset.role||''};if(t.dataset.project&&t.dataset.field){const p=getProject(t.dataset.project);if(p){p[t.dataset.field]=t.value;dirty();}return;}if(t.dataset.roleNote){const p=getProject(t.dataset.roleNote);if(p){p.roleNotes[t.dataset.role]=t.value;dirty();}return;}if(t.dataset.evidenceNote){state.evidenceNotes[t.dataset.evidenceNote]=t.value;dirty();return;}if(t.dataset.field&&Object.prototype.hasOwnProperty.call(state,t.dataset.field)){state[t.dataset.field]=t.value;dirty();}}
-function handleChange(e){const t=e.target;if(t.dataset?.project&&['recordPreference','mode'].includes(t.dataset.field)){const p=getProject(t.dataset.project);if(p){p[t.dataset.field]=t.value;dirty();render();}return;}if(t.id==='reportFiles'||t.id==='posterFiles'){const kind=t.id==='reportFiles'?'report':'poster';uploadFiles[kind]=Array.from(t.files||[]);const holder=$(kind==='report'?'selectedReports':'selectedPosters');if(holder)holder.textContent=uploadFiles[kind].map(f=>f.name).join(' / ')||'선택한 파일이 없습니다.';return;}if(t.dataset?.projectRole){const p=getProject(t.dataset.projectRole),r=t.value;if(p){p.roles=t.checked?[...new Set([...p.roles,r])]:p.roles.filter(x=>x!==r);const choice=t.closest('.role-choice'),editor=choice?.querySelector('.role-inline-editor');if(choice)choice.classList.toggle('selected',t.checked);if(editor)editor.hidden=!t.checked;}dirty();return;}if(t.dataset?.evidence){const k=t.dataset.evidence;if(t.checked&&state.evidence.length>=3){t.checked=false;notify('실제 경험이 있는 항목을 최대 3개까지만 선택해 주세요.');return;}state.evidence=t.checked?[...state.evidence,k]:state.evidence.filter(x=>x!==k);const choice=t.closest('.evidence-choice'),editor=choice?.querySelector('.evidence-inline-editor');if(choice)choice.classList.toggle('selected',t.checked);if(editor)editor.hidden=!t.checked;dirty();return;}if(t.id==='confirmCheck'){state.confirmed=t.checked;dirty(false);}if(t.id==='pdfReady'){checklist.pdf=t.checked;}if(t.id==='originalReady'){checklist.original=t.checked;}if(t.dataset?.field==='position'){state.position=t.value;render();dirty();}}
-function cloneFromStorage(o){if(!o||typeof o!=='object'||!Array.isArray(o.projects)||!o.projects.length||o.projects.length>30)throw Error('유효한 아인슈타인 백업 파일이 아닙니다.');let base=fresh();const out={...base,...o};out.careerGoal=typeof out.careerGoal==='string'?out.careerGoal:'';out.researchTheme=typeof out.researchTheme==='string'?out.researchTheme:'';out.researchQuestion=typeof out.researchQuestion==='string'?out.researchQuestion:'';out.themeConnection=typeof out.themeConnection==='string'?out.themeConnection:'';out.projects=o.projects.map((p,i)=>{const merged={...makeProject(),...p,roles:Array.isArray(p.roles)?p.roles.filter(r=>PROJECT_ROLES.includes(r)):[],roleNotes:p.roleNotes&&typeof p.roleNotes==='object'?p.roleNotes:{}};if(!merged.summary&&p.primary)merged.summary=[p.results,p.analysis].filter(Boolean).join(' / ');merged.id=i+1;delete merged.primary;return merged;});seq=out.projects.length+1;out.evidence=Array.isArray(o.evidence)?o.evidence.filter(k=>EVIDENCES.some(e=>e[0]===k)).slice(0,3):[];out.evidenceNotes=o.evidenceNotes&&typeof o.evidenceNotes==='object'?o.evidenceNotes:{};out.confirmed=!!o.confirmed;return out;}
+function handleChange(e){const t=e.target;if(t.dataset?.project&&['recordPreference','mode'].includes(t.dataset.field)){const p=getProject(t.dataset.project);if(p){p[t.dataset.field]=t.value;dirty();render();}return;}if(t.id==='reportFiles'||t.id==='posterFiles'){const kind=t.id==='reportFiles'?'report':'poster';
+ // 파일을 한 개씩 여러 번 선택해도 앞서 고른 파일이 사라지지 않도록 누적합니다.
+ const picked=Array.from(t.files||[]),rejected=[];
+ for(const f of picked){
+  if(f.size===0||f.size>15*1048576){rejected.push(f.name+(f.size===0?' (빈 파일)':' ('+(f.size/1048576).toFixed(1)+'MB, 15MB 초과)'));continue;}
+  if(!uploadFiles[kind].some(x=>x.name===f.name&&x.size===f.size&&x.lastModified===f.lastModified))uploadFiles[kind].push(f);
+ }
+ t.value='';
+ const holder=$(kind==='report'?'selectedReports':'selectedPosters');if(holder)holder.innerHTML=newFileListHTML(kind);
+ if(rejected.length)notify('추가하지 못한 파일: '+rejected.join(', ')+' · 파일당 15MB 이하로 줄여 주세요.');
+ return;}if(t.dataset?.projectRole){const p=getProject(t.dataset.projectRole),r=t.value;if(p){p.roles=t.checked?[...new Set([...p.roles,r])]:p.roles.filter(x=>x!==r);const choice=t.closest('.role-choice'),editor=choice?.querySelector('.role-inline-editor');if(choice)choice.classList.toggle('selected',t.checked);if(editor)editor.hidden=!t.checked;}dirty();return;}if(t.dataset?.evidence){const k=t.dataset.evidence;if(t.checked&&state.evidence.length>=3){t.checked=false;notify('실제 경험이 있는 항목을 최대 3개까지만 선택해 주세요.');return;}state.evidence=t.checked?[...state.evidence,k]:state.evidence.filter(x=>x!==k);const choice=t.closest('.evidence-choice'),editor=choice?.querySelector('.evidence-inline-editor');if(choice)choice.classList.toggle('selected',t.checked);if(editor)editor.hidden=!t.checked;dirty();return;}if(t.id==='confirmCheck'){state.confirmed=t.checked;dirty(false);}if(t.id==='pdfReady'){checklist.pdf=t.checked;}if(t.id==='originalReady'){checklist.original=t.checked;}if(t.dataset?.field==='position'){state.position=t.value;render();dirty();}}
+function cloneFromStorage(o){if(!o||typeof o!=='object'||!Array.isArray(o.projects)||!o.projects.length||o.projects.length>30)throw Error('유효한 아인슈타인 백업 파일이 아닙니다.');let base=fresh();const out={...base,...o};out.careerGoal=typeof out.careerGoal==='string'?out.careerGoal:'';out.researchTheme=typeof out.researchTheme==='string'?out.researchTheme:'';out.researchQuestion=typeof out.researchQuestion==='string'?out.researchQuestion:'';out.themeConnection=typeof out.themeConnection==='string'?out.themeConnection:'';out.projects=o.projects.map((p,i)=>{const merged={...makeProject(),...p,roles:Array.isArray(p.roles)?p.roles.filter(r=>PROJECT_ROLES.includes(r)):[],roleNotes:p.roleNotes&&typeof p.roleNotes==='object'?p.roleNotes:{}};if(!merged.summary&&p.primary)merged.summary=[p.results,p.analysis].filter(Boolean).join(' / ');merged.id=i+1;delete merged.primary;return merged;});seq=out.projects.length+1;{const ri=o.projects.findIndex(p=>p&&Number(p.id)===Number(o.resumeProjectId));out.resumeProjectId=ri>=0?ri+1:1;if(out.resumeField&&typeof out.resumeField==='object'){const mapId=v=>{if(!v)return '';const fi=o.projects.findIndex(p=>p&&String(p.id)===String(v));return fi>=0?String(fi+1):'';};out.resumeField={...out.resumeField,project:mapId(out.resumeField.project),roleNote:mapId(out.resumeField.roleNote)};}}out.evidence=Array.isArray(o.evidence)?o.evidence.filter(k=>EVIDENCES.some(e=>e[0]===k)).slice(0,3):[];out.evidenceNotes=o.evidenceNotes&&typeof o.evidenceNotes==='object'?o.evidenceNotes:{};out.confirmed=!!o.confirmed;return out;}
 function saveDraft(){saveToServer(true);}
 function loadDraft(){refreshServerDraft();}
 function downloadBlob(blob,name){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
@@ -471,7 +547,7 @@ function sub(s){ensure(34);y+=9;ctx.fillStyle=col.teal;ctx.fillRect(margin,y-9,3
 function q(label,value){if(!String(value||'').trim())return;ensure(40);font(10.2,true);const ls=lines(label,contentW,10.2,true);for(const l of ls){ensure(16);ctx.fillStyle=col.blue;ctx.fillText(l,margin,y);y+=16;}ctx.fillStyle=col.ink;const rows=lines(value,contentW,10.7,false);for(const r of rows){ensure(17);font(10.7,false);ctx.fillStyle=col.ink;ctx.fillText(r,margin,y);y+=17;}y+=10;}
 newPage();ensure(90);font(9,true);ctx.fillStyle=col.teal;ctx.fillText('ANNUAL SCIENCE RESEARCH RECORD',margin,y);y+=33;font(19,true);ctx.fillStyle=col.ink;ctx.fillText('아인슈타인 동아리 활동 기록',margin,y);y+=26;font(10.2,false);ctx.fillStyle=col.muted;ctx.fillText('2026학년도 학생 활동 기록 · 전체 응답',margin,y);y+=18;major('00   학생 기본 정보');q('학번',state.studentId);q('이름',state.name);q('희망 진로 분야',state.careerGoal);
 major('01   동아리 통합 연구주제와 중심 질문');q('1년간의 큰 연구주제',state.researchTheme);q('중심 연구질문',state.researchQuestion);q('여러 실험의 연결과 탐구 흐름',state.themeConnection);
-major('02   기재 희망 실험·개별 추가탐구');q('모둠실험 기재 희망 여부',groupRecordPreference());includedProjects().forEach((p,i)=>{sub(`${i+1}. ${p.title||'(제목 없음)'}`);q('탐구 형태',p.mode+(p.team?' · '+p.team:''));q('주요 결과 및 배움',p.summary);q('큰 연구주제와의 연결',p.themeLink);q('이 실험의 구체적인 질문',p.question);q('탐구 동기',p.motivation);q('가설',p.hypothesis);q('실험 설계 및 조건',p.design);q('관찰·측정 결과',p.results);q('과학적 결과 해석',p.analysis);q('실험의 한계와 어려움',p.challenge);q('문제 분석 및 개선',p.nextTry);p.roles.forEach((r,i)=>q(i===0?'담당 역할과 구체적 기여':'추가 수행 역할',`${r}: ${p.roleNotes[r]||''}`));});major('03   동아리 내 역할과 공동체 기여');q('동아리 직책',state.position);q('직책 관련 실제 활동',state.positionWork);state.evidence.forEach(k=>q(EVIDENCES.find(x=>x[0]===k)?.[1]||k,state.evidenceNotes[k]));q('기타 공동체 기여',state.otherContribution);major('04   과학적 성장과 탐구의 확장');q('새롭게 이해한 과학 개념',state.growthConcept);q('탐구 태도·방법의 변화',state.growthChange);q('새롭게 생긴 의문',state.followup);q('후속 탐구 계획',state.futurePlan);q('추가 활동 및 기록',state.teacherNote);
+major('02   기재 희망 실험·개별 추가탐구');q('생기부 기재 희망 탐구',groupRecordPreference());q('생기부 기재에 대한 요청',state.recordRequest);includedProjects().forEach((p,i)=>{sub(`${i+1}. ${p.title||'(제목 없음)'}`);q('탐구 형태',p.mode+(p.team?' · '+p.team:''));q('주요 결과 및 배움',p.summary);q('큰 연구주제와의 연결',p.themeLink);q('이 실험의 구체적인 질문',p.question);q('탐구 동기',p.motivation);q('탐구 과정 및 실제 수행한 활동',p.process);q('가설',p.hypothesis);q('실험 설계 및 조건',p.design);q('관찰·측정 결과',p.results);q('과학적 결과 해석',p.analysis);q('실험의 한계와 어려움',p.challenge);q('문제 분석 및 개선',p.nextTry);p.roles.forEach((r,i)=>q(i===0?'담당 역할과 구체적 기여':'추가 수행 역할',`${r}: ${p.roleNotes[r]||''}`));});major('03   동아리 내 역할과 공동체 기여');q('동아리 직책',state.position);q('직책 관련 실제 활동',state.positionWork);state.evidence.forEach(k=>q(EVIDENCES.find(x=>x[0]===k)?.[1]||k,state.evidenceNotes[k]));q('기타 공동체 기여',state.otherContribution);major('04   과학적 성장과 탐구의 확장');q('새롭게 이해한 과학 개념',state.growthConcept);q('탐구 태도·방법의 변화',state.growthChange);q('새롭게 생긴 의문',state.followup);q('후속 탐구 계획',state.futurePlan);q('추가 활동 및 기록',state.teacherNote);
 for(let i=0;i<canvases.length;i++){const c=canvases[i].getContext('2d');c.setTransform(scale,0,0,scale,0,0);font(8);c.fillStyle=col.muted;c.font='8px "Malgun Gothic", sans-serif';c.fillText('학생 자기 성찰 자료 · 교사 확인 후 생활기록부 작성 참고',margin,816);c.textAlign='right';c.fillText(`${i+1} / ${canvases.length}`,W-margin,816);c.textAlign='left';}return canvases;}
 async function buildPDF(canvases){const encoder=new TextEncoder();const pieces=[];let len=0;const offsets=[0];function put(b){let u=typeof b==='string'?encoder.encode(b):b;pieces.push(u);len+=u.length;}
 function obj(n,body){offsets[n]=len;put(`${n} 0 obj\n${body}\nendobj\n`);}
@@ -484,7 +560,7 @@ offsets[im]=len;put(`${im} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${c.w
 const xref=len;put(`xref\n0 ${3+canvases.length*3}\n0000000000 65535 f \n`);for(let i=1;i<3+canvases.length*3;i++)put(String(offsets[i]).padStart(10,'0')+' 00000 n \n');put(`trailer\n<< /Size ${3+canvases.length*3} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);const out=new Uint8Array(len);let at=0;for(const p of pieces){out.set(p,at);at+=p.length;}return out;}
 try { render(); } catch (e) { if(window.__einsteinShowInitError) window.__einsteinShowInitError(e.message||String(e)); throw e; }
 $('stepContent').addEventListener('input',handleInput);$('stepContent').addEventListener('change',handleChange);
-$('app').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.go!==undefined){go(+t.dataset.go);return;}if(t.dataset.addProject!==undefined){if(state.projects.length>=20){notify('실험은 최대 20개까지 추가할 수 있습니다.');return;}const p=makeProject();if(t.dataset.addProject==='individual')p.mode='개별 탐구';state.projects.push(p);activeProjectId=p.id;dirty();render();notify(`실험 ${state.projects.length}번을 추가했습니다. 이 실험의 내용을 작성하세요.`);setTimeout(()=>{const h=$('projectList');h?.scrollIntoView({behavior:'smooth',block:'start'});h?.querySelector('[data-field="title"]')?.focus({preventScroll:true});},40);return;}if(t.dataset.selectProject!==undefined){const id=Number(t.dataset.selectProject);if(!getProject(id))return;activeProjectId=id;state.resumeProjectId=id;dirty(false);render();$('projectList')?.scrollIntoView({behavior:'smooth',block:'start'});return;}if(t.dataset.removeProject){if(state.projects.length===1){notify('최소 한 개의 실험은 필요합니다.');return;}if(!confirm('해당 실험의 모든 기록을 삭제하시겠습니까?'))return;const old=getProject(t.dataset.removeProject);const oldIndex=state.projects.indexOf(old);state.projects=state.projects.filter(x=>x!==old);if(activeProjectId===old.id)activeProjectId=state.projects[Math.min(oldIndex,state.projects.length-1)].id;dirty();render();notify('실험 기록을 삭제했습니다.');return;}if(t.dataset.removeNew!==undefined){const [kind,ix]=t.dataset.removeNew.split(':');if(uploadFiles[kind]){uploadFiles[kind].splice(Number(ix),1);render();}return;}
+$('app').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.go!==undefined){go(+t.dataset.go);return;}if(t.dataset.copyTheme){state.researchTheme=includedProjects().map(p=>p.title.trim()).filter(Boolean).join(' / ').slice(0,300);dirty();render();notify('탐구 제목을 연구주제로 가져왔습니다. 필요하면 다듬어 주세요.');return;}if(t.dataset.addProject!==undefined){if(state.projects.length>=20){notify('실험은 최대 20개까지 추가할 수 있습니다.');return;}const p=makeProject();if(t.dataset.addProject==='individual')p.mode='개별 탐구';state.projects.push(p);activeProjectId=p.id;dirty();render();notify(`실험 ${state.projects.length}번을 추가했습니다. 이 실험의 내용을 작성하세요.`);setTimeout(()=>{const h=$('projectList');h?.scrollIntoView({behavior:'smooth',block:'start'});h?.querySelector('[data-field="title"]')?.focus({preventScroll:true});},40);return;}if(t.dataset.selectProject!==undefined){const id=Number(t.dataset.selectProject);if(!getProject(id))return;activeProjectId=id;state.resumeProjectId=id;dirty(false);render();$('projectList')?.scrollIntoView({behavior:'smooth',block:'start'});return;}if(t.dataset.removeProject){if(state.projects.length===1){notify('최소 한 개의 실험은 필요합니다.');return;}if(!confirm('해당 실험의 모든 기록을 삭제하시겠습니까?'))return;const old=getProject(t.dataset.removeProject);const oldIndex=state.projects.indexOf(old);state.projects=state.projects.filter(x=>x!==old);if(activeProjectId===old.id)activeProjectId=state.projects[Math.min(oldIndex,state.projects.length-1)].id;dirty();render();notify('실험 기록을 삭제했습니다.');return;}if(t.dataset.removeNew!==undefined){const [kind,ix]=t.dataset.removeNew.split(':');if(uploadFiles[kind]){uploadFiles[kind].splice(Number(ix),1);render();}return;}
 if(t.dataset.toggleUpload!==undefined){
  const url=t.dataset.toggleUpload;
  const ex=new Set(excludedSubmittedUrls());
