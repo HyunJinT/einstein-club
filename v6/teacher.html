@@ -129,17 +129,22 @@ function fullStudentRecordHTML(info){
  if(!st)return '<p class="hint">학생의 원문을 찾을 수 없습니다.</p>';
  const paragraphs=[
   snippet('희망 진로 분야',st.careerGoal),
-  snippet('모둠실험 기재 희망 여부',st.groupRecordPreference),
+  snippet('생기부 기재 희망 탐구',st.groupRecordPreference),
+  snippet('생기부 기재에 대한 학생 요청',st.recordRequest),
   snippet('큰 연구주제·질문',String(st.researchTheme||'')+'\n'+String(st.researchQuestion||'')),
   snippet('탐구 흐름',st.themeConnection)
  ];
- (st.projects||[]).forEach((p,i)=>{
+ // 학생이 '기재 미희망'으로 둔 탐구는 원문 요약에서 제외(제출 기록이 아닌 초안이 넘어오는 경우 대비).
+ const shownProjects=(st.projects||[]).filter(p=>p&&p.recordPreference!=='exclude');
+ const hiddenCount=(st.projects||[]).length-shownProjects.length;
+ if(hiddenCount>0)paragraphs.push('<p class="hint">기재 미희망으로 표시된 탐구 '+hiddenCount+'건은 표시하지 않았습니다.</p>');
+ shownProjects.forEach((p,i)=>{
   paragraphs.push('<h4>'+(p.mode==='개별 탐구'?'개별 추가탐구 ':'실험 ')+(i+1)+' · '+esc(p.title)+'</h4>');
-  [['탐구 형태',p.mode],['모둠·협력 학생',p.team],['실험 질문',p.question],['탐구 동기',p.motivation],
+  [['탐구 형태',p.mode],['모둠·협력 학생',p.team],['실험 질문',p.question],['탐구 동기',p.motivation],['탐구 과정·수행 활동',p.process],
    ['가설',p.hypothesis],['실험 설계',p.design],['관찰·측정 결과',p.results],['과학적 해석',p.analysis],
    ['어려움·한계',p.challenge],['시도한 개선·제안',p.nextTry],['핵심 결과',p.summary],
    ['연구주제와의 연결',p.themeLink]].forEach(([label,value])=>{if(value)paragraphs.push(snippet(label,value));});
-  (p.roles||[]).forEach(role=>paragraphs.push(snippet('실제 담당 역할: '+role,(p.roleNotes||{})[role])));
+  if(!p.rolesFromProcess)(p.roles||[]).forEach(role=>paragraphs.push(snippet('실제 담당 역할: '+role,(p.roleNotes||{})[role])));
  });
  paragraphs.push(snippet('동아리에서 맡은 직책',st.position));
  paragraphs.push(snippet('직책 관련 실제 활동',st.positionWork));
