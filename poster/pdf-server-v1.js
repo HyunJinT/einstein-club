@@ -30,7 +30,12 @@ async function makePdf(){
  await pause(100);
  const mem=Number(navigator.deviceMemory||8);
  // A1 portrait at 6x is ~203 dpi. Lower-memory phones use 4x to avoid crashing.
- const scale=mem>0&&mem<=4?4:6;
+ // iPhone·iPad(Safari 계열)는 캔버스 최대 약 1,670만 화소 제한이 있어 6배(약 3,200만 화소)면
+ // 빈 PDF가 만들어질 수 있습니다. deviceMemory도 제공하지 않으므로 별도로 4배(약 135dpi)를 사용합니다.
+ const ua=navigator.userAgent||'';
+ const appleTouch=/iPad|iPhone|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
+ const safariOnly=/^((?!chrome|android|crios|fxios|edg).)*safari/i.test(ua);
+ const scale=(appleTouch||safariOnly||(mem>0&&mem<=4))?4:6;
  const canvas=await window.html2canvas(poster,{
   scale,backgroundColor:'#FFFFFF',useCORS:true,allowTaint:false,logging:false,
   width:792,height:1120,windowWidth:1200,windowHeight:1350,
@@ -47,6 +52,7 @@ async function makePdf(){
   }
  });
  if(canvas.width<2300||canvas.height<3300)throw Error('렌더링 해상도가 충분하지 않습니다.');
+ if(isBlankCanvas(canvas))throw Error('포스터 이미지가 비어 있게 만들어졌습니다. 이 기기의 메모리 제한일 수 있으니 PC의 Chrome 또는 Edge에서 다시 시도해 주세요.');
  const jpeg=canvas.toDataURL('image/jpeg',.89);
  canvas.width=1;canvas.height=1;
  const pdf=new window.jspdf.jsPDF({orientation:'portrait',unit:'mm',format:[594,841],compress:true,putOnlyUsedFonts:true});
@@ -56,23 +62,38 @@ async function makePdf(){
  if(blob.size>MAX_FILE)throw Error('PDF 파일이 15MB를 초과했습니다. 사진 크기를 줄이고 다시 시도하세요.');
  return blob;
 }
+// 큰 캔버스가 기기 한계로 하얗게만 그려졌는지 축소본으로 확인합니다.
+function isBlankCanvas(src){
+ try{
+  const c=document.createElement('canvas');c.width=60;c.height=85;
+  const x=c.getContext('2d');x.drawImage(src,0,0,60,85);
+  const d=x.getImageData(0,0,60,85).data;let ink=0;
+  for(let i=0;i<d.length;i+=4){if(d[i]<235||d[i+1]<235||d[i+2]<235)ink++;}
+  return ink<40;
+ }catch(_){return false;}
+}
 function download(blob,name){
  const a=document.createElement('a'),url=URL.createObjectURL(blob);
  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 function blobBase64(blob){return new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(String(rd.result).split(',')[1]||'');rd.onerror=()=>reject(Error('파일 읽기 실패'));rd.readAsDataURL(blob);});}
 function getScientists(){
- const lines=value('researchers').replace(/[，、;]/g,',').split(/[,\n]+/).map(x=>x.trim()).filter(Boolean);
- const results=[];
- for(const line of lines){
-  const m=line.match(/^([0-9]{5})\s+([^\s,]{2,20})$/);
-  if(!m)throw Error('연구자는 학번과 이름을 정확히 입력해 주세요. 예: 20111 홍길동, 20112 김영희');
+ // '20111 홍길동, 20112 김영희' 외에 '20111홍길동/20112 김영희', 줄바꿈·공백 구분도 허용합니다.
+ const raw=value('researchers');
+ const re=/([0-9]{5})\s*([가-힣A-Za-z][가-힣A-Za-z·]{1,19})/g;
+ const results=[];let m;
+ while((m=re.exec(raw))){
   if(results.some(x=>x.studentId===m[1]))throw Error('연구자 명단에 같은 학번이 두 번 들어갔습니다: '+m[1]);
   results.push({studentId:m[1],name:m[2]});
  }
+ const leftover=raw.replace(re,'').replace(/[\s,，、;/·]+/g,'');
+ if(leftover)throw Error('연구자 명단에서 학번·이름으로 읽을 수 없는 부분이 있습니다: "'+leftover.slice(0,20)+'"\n예: 20111 홍길동, 20112 김영희');
  if(!results.length||results.length>15)throw Error('연구자는 1~15명까지 입력하세요.');
  return results;
 }
+const REG_KEY='einstein_poster_registered_v1';
+function readRegistered(){try{const o=JSON.parse(localStorage.getItem(REG_KEY)||'{}');return o&&typeof o==='object'?o:{};}catch(_){return {};}}
+function rememberRegistered(teamKey,posterId){try{const o=readRegistered();o[teamKey]={posterId:String(posterId),at:new Date().toLocaleString('ko-KR')};localStorage.setItem(REG_KEY,JSON.stringify(o));}catch(_){}}
 function getLogin(){
  return new Promise(resolve=>{
   const cover=document.createElement('div');cover.className='eins-upload-modal';
@@ -159,6 +180,9 @@ serverButton.addEventListener('click',async e=>{
  try{login=await getLogin();}finally{loginDialogOpen=false;}
  if(!login)return;
  if(!team.some(x=>x.studentId===login.studentId)){login.password='';alert('로그인할 대표 학생의 학번이 포스터 연구자 명단에 없습니다.');return;}
+ const teamKey=team.map(x=>x.studentId).sort().join('-');
+ const previous=readRegistered()[teamKey];
+ if(previous&&!window.confirm('이 브라우저에서 같은 모둠의 포스터를 이미 서버에 등록했습니다.\n포스터 번호: '+previous.posterId+' · '+previous.at+'\n\n수정본을 다시 등록하면 모둠원 화면에 포스터가 하나 더 보일 수 있습니다. 다시 등록할까요?')){login.password='';progress('다시 등록을 취소했습니다. 이전 포스터 번호: '+previous.posterId);return;}
  loading(true,'고화질 PDF 생성 중…');
  try{
   serverButton.textContent='고화질 PDF 생성 중…';
@@ -203,6 +227,7 @@ serverButton.addEventListener('click',async e=>{
     else throw err;
   }
   if(!result?.posterId)throw Error('서버가 포스터 등록번호를 반환하지 않았습니다.');
+  rememberRegistered(teamKey,result.posterId);
   progress('✅ 서버 등록 완료! 포스터 번호: '+result.posterId+' · 연구자 '+team.map(m=>m.studentId).join(', ')+'에게 연결되었습니다.');
   alert('학교 서버에 고화질 PDF가 등록됐습니다. 연구자 '+team.length+'명이 학생용 앱에서 확인할 수 있습니다.');
  }catch(err){
