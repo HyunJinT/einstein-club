@@ -163,44 +163,71 @@ function evidenceSummary(s){
  return {experiments:experiments.join('\n'),roles:roles.join('\n'),evidence:evidence.join('\n'),
    reportPreview:experiments.join('\n'),attachments:(s.files||[]).map(f=>f.name).join(' / ')};
 }
-function downloadSummaryExcel(){
- if(!all.length){alert('완료된 제출 기록을 불러온 뒤 다운로드하세요.');return;}
- const students=all.slice().sort((a,b)=>String(a.studentId).localeCompare(String(b.studentId),'ko'));
- const sourceHeaders=['학번','이름','진로 분야','큰 연구주제','핵심 연구질문','실험 제목과 주요 결과 (학생 입력)','과학적 해석','실제 수행 역할','문제해결·협력 등 구체적 사례','새롭게 이해한 과학 개념','탐구 태도의 변화','후속 질문','첨부 보고서·포스터 파일명','제출 횟수','최신 접수번호','최신 제출시각','근거 구분'];
- const summaries=[],experiments=[],evidenceRows=[],attachments=[],source=[];
- for(const s of students){
-  const e=evidenceSummary(s);
-  const exp=Array.isArray(s.experiments)?s.experiments:[];
-  const ev=Array.isArray(s.evidence)?s.evidence:[];
-  const files=Array.isArray(s.files)?s.files:[];
-  const notes=exp.flatMap(x=>(x.roleNotes||[]).filter(r=>r.note).map(r=>(x.title?x.title+' / ':'')+r.role+': '+r.note));
-  summaries.push([s.studentId,s.name,s.career,s.theme,s.question,exp.length,notes.length,ev.length,s.receivedAt]);
-  exp.forEach((p,i)=>experiments.push([
-   s.studentId,s.name,i+1,p.title,p.result,p.analysis,p.challenge,
-   (p.roleNotes||[]).map(r=>r.role+': '+(r.note||'')).join('\n')
-  ]));
-  ev.forEach(x=>evidenceRows.push([s.studentId,s.name,'활동 근거: '+x.key,x.note,s.theme]));
-  [['새롭게 이해한 개념',s.growth],['탐구 태도 변화',s.change],['후속 질문',s.followup]].forEach(pair=>{
-   if(String(pair[1]||'').trim())evidenceRows.push([s.studentId,s.name,pair[0],pair[1],s.theme]);
-  });
-  if(!files.length)attachments.push([s.studentId,s.name,'첨부 없음','',s.receipt,s.receivedAt]);
-  else files.forEach(f=>attachments.push([s.studentId,s.name,f.kind==='poster'?'포스터':'보고서',f.name,s.receipt,s.receivedAt]));
-  source.push([s.studentId,s.name,s.career,s.theme,s.question,e.experiments,
-   exp.map(x=>x.analysis).filter(Boolean).join('\n'),e.roles,e.evidence,
-   s.growth,s.change,s.followup,e.attachments,s.revisionCount||1,
-   s.receipt,s.receivedAt,'학생이 작성한 활동기록을 발췌함. 첨부 보고서 본문은 자동 분석하지 않음']);
+const EVIDENCE_LABELS_EXPORT={problem:'문제해결·개선',self:'자기주도적 시도',data:'자료 분석·근거 중심 사고',cooperate:'협력·소통',responsibility:'책임감·꾸준함',curiosity:'과학적 호기심·후속 탐구'};
+function evidenceLabelExport(k){return EVIDENCE_LABELS_EXPORT[k]||k;}
+function linesExport(a){return a.map(x=>String(x==null?'':x).trim()).filter(Boolean).join('\n');}
+async function fullRecordsForExport(ids,onProgress){
+ const out=new Map(),queue=[];
+ ids.forEach(id=>{if(fullRecordCache.has(id))out.set(id,fullRecordCache.get(id));else queue.push(id);});
+ const total=queue.length;let done=0;
+ async function worker(){
+  while(queue.length){
+   const id=queue.shift();
+   try{const info=await call('getEinsteinStudentFullRecordV12',code,id);if(info&&info.student){fullRecordCache.set(id,info);out.set(id,info);}}catch(_){}
+   done++;if(onProgress)onProgress(done,total);
+  }
  }
- const book=[
-  {name:'학생별 요약',desc:'한 학생당 1행 · 항목별로 다른 시트에서 자세히 확인',headers:['학번','이름','진로 분야','큰 연구주제','핵심 연구질문','실험 수','역할 수','근거 수','최신 제출시각'],widths:[13,15,18,42,44,11,11,11,22],rows:summaries},
-  {name:'실험과 역할',desc:'학생별 실험 결과·해석·역할을 한눈에 비교',headers:['학번','이름','실험','실험 제목','핵심 결과','과학적 해석','한계·개선','실제 수행 역할'],widths:[13,15,10,34,48,45,38,48],rows:experiments},
-  {name:'활동 근거와 성찰',desc:'학생이 직접 작성한 사례와 성찰 · 원문 발췌',headers:['학번','이름','기록 분류','학생 작성 내용','큰 연구주제'],widths:[13,15,26,74,43],rows:evidenceRows},
-  {name:'첨부와 접수',desc:'파일명과 접수 현황 · 교사용 확인',headers:['학번','이름','첨부 유형','파일명','최신 접수번호','최신 제출시각'],widths:[13,15,15,66,38,22],rows:attachments},
-  {name:'원본 통합자료',desc:'이전 다운로드의 17개 항목을 그대로 보존',headers:sourceHeaders,widths:[13,15,18,42,44,46,44,48,50,44,44,38,44,12,38,22,55],rows:source}
- ];
- const blob=buildFormattedResearchWorkbook(book);
- const url=URL.createObjectURL(blob),a=document.createElement('a');
- a.href=url;a.download='아인슈타인_학생별_생기부_근거정리_'+new Date().toISOString().slice(0,10)+'.xlsx';
- document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+ await Promise.all(Array.from({length:Math.min(4,total)},worker));
+ return out;
+}
+function projectTextExport(p,i){
+ const head='['+(p.mode||'탐구')+' '+(i+1)+'] '+(p.title||'(제목 없음)')+(p.team?' · 함께한 학생: '+p.team:'');
+ const parts=[['질문',p.question],['동기',p.motivation],['과정·수행 활동',p.process],['가설',p.hypothesis],['설계',p.design],['관찰·측정 결과',p.results],['핵심 결과',p.summary],['과학적 해석',p.analysis],['어려움·한계',p.challenge],['개선·제안',p.nextTry],['연구주제와 연결',p.themeLink]]
+  .filter(([,v])=>String(v||'').trim()).map(([k,v])=>'· '+k+': '+String(v).trim());
+ return [head].concat(parts).join('\n');
+}
+function oneSheetRowExport(s,info){
+ const files=Array.isArray(s.files)?s.files:[];
+ const fileText=files.map(f=>(f.kind==='poster'?'[포스터] ':'[보고서] ')+f.name).join('\n')||'첨부 없음';
+ const st=info&&info.student;
+ if(!st){
+  const exp=Array.isArray(s.experiments)?s.experiments:[],ev=Array.isArray(s.evidence)?s.evidence:[];
+  return [s.studentId,s.name,s.career,'','',linesExport([s.theme,s.question?'질문: '+s.question:'']),
+   exp.map((x,i)=>linesExport(['[실험 '+(i+1)+'] '+(x.title||''),x.result?'· 핵심 결과: '+x.result:'',x.analysis?'· 과학적 해석: '+x.analysis:'',x.challenge?'· 어려움·한계: '+x.challenge:''])).join('\n\n'),
+   linesExport(exp.flatMap(x=>(x.roleNotes||[]).filter(r=>r.note).map(r=>(x.title?x.title+' / ':'')+r.role+': '+r.note))),
+   '',linesExport(ev.map(x=>x.note?'['+evidenceLabelExport(x.key)+'] '+x.note:'')),'',
+   s.growth,s.change,s.followup,fileText,s.revisionCount||1,s.receivedAt,s.receipt];
+ }
+ const projects=(st.projects||[]).filter(p=>p&&p.recordPreference!=='exclude');
+ const hidden=(st.projects||[]).length-projects.length;
+ const projectText=projects.map(projectTextExport).join('\n\n')+(hidden>0?'\n\n(기재 미희망 탐구 '+hidden+'건 제외)':'');
+ const roles=linesExport(projects.flatMap(p=>p.rolesFromProcess?[]:(p.roles||[]).map(r=>(p.title?p.title+' / ':'')+r+((st&&p.roleNotes&&p.roleNotes[r])?': '+p.roleNotes[r]:''))));
+ const evidence=linesExport((st.evidence||[]).map(k=>{const n=(st.evidenceNotes||{})[k];return n?'['+evidenceLabelExport(k)+'] '+n:'';}));
+ return [s.studentId,s.name,st.careerGoal||s.career,st.groupRecordPreference,st.recordRequest,
+  linesExport([st.researchTheme||s.theme,(st.researchQuestion||s.question)?'질문: '+(st.researchQuestion||s.question):'',st.themeConnection?'탐구 흐름: '+st.themeConnection:'']),
+  projectText,roles,linesExport([st.position,st.positionWork]),evidence,linesExport([st.otherContribution,st.teacherNote]),
+  st.growthConcept||s.growth,st.growthChange||s.change,linesExport([st.followup||s.followup,st.futurePlan?'추가 탐구 계획: '+st.futurePlan:'']),
+  fileText,s.revisionCount||1,s.receivedAt,s.receipt];
+}
+async function downloadSummaryExcel(){
+ if(!all.length){alert('완료된 제출 기록을 불러온 뒤 다운로드하세요.');return;}
+ const btn=$('evidenceXlsx'),label=btn?btn.textContent:'';
+ if(btn&&btn.disabled)return;
+ const students=all.slice().sort((a,b)=>String(a.studentId).localeCompare(String(b.studentId),'ko'));
+ try{
+  if(btn){btn.disabled=true;btn.textContent='학생 원문 불러오는 중…';}
+  const records=await fullRecordsForExport(students.map(s=>String(s.studentId)),(d,t)=>{if(btn)btn.textContent='학생 원문 불러오는 중… '+d+'/'+t;});
+  const rows=students.map(s=>oneSheetRowExport(s,records.get(String(s.studentId))));
+  const missing=students.filter(s=>!records.has(String(s.studentId))).length;
+  const book=[{name:'학생별 활동기록',
+   desc:'한 학생당 1행 · 생기부 기재 미희망 탐구 제외'+(missing?' · 원문을 못 불러온 '+missing+'명은 요약본으로 표시':''),
+   headers:['학번','이름','진로 분야','생기부 기재 희망','학생 요청 사항','연구주제·질문','탐구 내용 (기재 희망 탐구)','실제 수행 역할','직책·직책 활동','활동 근거 (태도·역량)','그밖의 협력·기여','새롭게 이해한 개념','탐구 방식 변화','후속 질문·계획','첨부 파일','제출 횟수','최신 제출시각','최신 접수번호'],
+   widths:[9,9,14,26,26,30,70,40,24,48,26,36,36,32,34,7,16,26],rows,freezeCols:2,landscape:true}];
+  const blob=buildFormattedResearchWorkbook(book);
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='아인슈타인_활동기록_한장정리_'+new Date().toISOString().slice(0,10)+'.xlsx';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+ }finally{if(btn){btn.disabled=false;btn.textContent=label;}}
 }
 function render(){
  const q=$('search').value.trim().toLowerCase();
@@ -233,7 +260,7 @@ function render(){
    '<details><summary>이전 제출 이력 보기</summary>'+((s.history||[]).map((h,i)=>'<div>'+(i+1)+'차 · '+esc(h.submittedAt)+' · <a href="'+esc(h.folderUrl)+'" target="_blank" rel="noopener noreferrer">이전 제출 폴더</a></div>').join(''))+'</details></article>';
  }
  $('list').innerHTML='<section class="card"><h2>학생별 생기부 참고 근거 요약</h2><p class="hint">학번·이름을 클릭하면 제출한 실제 내용과 첨부파일을 펼쳐 볼 수 있습니다. 아래 표는 학생이 직접 작성한 탐구 기록을 근거로 요약한 것이며, 첨부된 보고서 본문 자동 분석 결과는 아닙니다.</p>'+
- '<button type="button" id="evidenceXlsx">정리된 Excel 다운로드 · 요약·실험·근거·첨부 5개 시트 (.xlsx)</button> <button type="button" id="einRestoreStudent" style="background:#ecf3fa;color:#244c70;border:1px solid #ccdbea">삭제 기록 복구</button><p class="hint">학생별 삭제는 완료된 제출을 목록과 엑셀에서 제외합니다. 원본 자료·계정·비밀번호는 보관되며 복구할 수 있습니다.</p>'+ 
+ '<button type="button" id="evidenceXlsx">Excel 다운로드 · 학생별 한 장 정리 (.xlsx)</button> <button type="button" id="einRestoreStudent" style="background:#ecf3fa;color:#244c70;border:1px solid #ccdbea">삭제 기록 복구</button><p class="hint">학생별 삭제는 완료된 제출을 목록과 엑셀에서 제외합니다. 원본 자료·계정·비밀번호는 보관되며 복구할 수 있습니다.</p>'+ 
  '<div class="table-scroller" style="max-height:540px"><table style="min-width:1060px"><thead><tr><th>학생 (상세 보기)</th><th>진로</th><th>연구주제</th><th>실험·보고서 핵심개요</th><th>활동 근거</th><th>첨부</th><th>최종 접수</th><th>관리</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'+details;
 }
 $('list').addEventListener('click',async ev=>{
@@ -301,7 +328,7 @@ $('list').addEventListener('click',async ev=>{
   }
   return;
  }
- if(ev.target.closest('#evidenceXlsx')){try{downloadSummaryExcel();}catch(e){alert('요약표 다운로드 실패: '+e.message);}}
+ if(ev.target.closest('#evidenceXlsx')){downloadSummaryExcel().catch(e=>alert('요약표 다운로드 실패: '+e.message));}
 });
 
 // 인증을 탭별로 최대 8시간만 기억합니다. 영구 저장(localStorage)은 사용하지 않습니다.
@@ -428,10 +455,10 @@ function buildFormattedResearchWorkbook(tabs){
   row.forEach((v,i)=>{
    const value=String(v==null?'':v).replace(/\r/g,'');
    const width=Math.max(8,Number(widths[i]||26)-4);
-   const lines=value.split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/width)),0);
+   const lines=value.split('\n').reduce((sum,line)=>{let w=0;for(const ch of line)w+=ch.charCodeAt(0)>0x2E80?1.75:1;return sum+Math.max(1,Math.ceil(w/width));},0);
    estimate=Math.max(estimate,lines);
   });
-  return Math.min(205,Math.max(36,estimate*16+12));
+  return Math.min(409,Math.max(36,estimate*14.5+10));
  }
  function sheetXml(tab){
   const count=tab.headers.length,headers=tab.headers;
@@ -441,7 +468,7 @@ function buildFormattedResearchWorkbook(tabs){
   const subtitle='<row r="2" ht="29" customHeight="1">'+cell(0,2,tab.desc+' · 기록된 학생 수: '+studentsDistinct(tab.rows)+'명',2)+'</row>';
   const headersXml='<row r="4" ht="38" customHeight="1">'+headers.map((h,i)=>cell(i,4,h,3)).join('')+'</row>';
   const records=tab.rows.map((row,i)=>'<row r="'+(i+5)+'" ht="'+rowHeight(row,tab.widths)+'" customHeight="1">'+row.map((v,ci)=>cell(ci,i+5,v,i%2?5:4)).join('')+'</row>').join('');
-  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="'+ns+'"><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A5" sqref="A5"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/>'+columns+'<sheetData>'+title+subtitle+headersXml+records+'</sheetData><mergeCells count="2"><mergeCell ref="A1:'+last+'1"/><mergeCell ref="A2:'+last+'2"/></mergeCells><autoFilter ref="A4:'+last+Math.max(4,endRow)+'"/><pageMargins left="0.25" right="0.25" top="0.45" bottom="0.45" header="0.2" footer="0.2"/></worksheet>';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="'+ns+'">'+(tab.landscape?'<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>':'')+'<sheetViews><sheetView workbookViewId="0" showGridLines="0">'+(tab.freezeCols?'<pane xSplit="'+tab.freezeCols+'" ySplit="4" topLeftCell="'+colName(tab.freezeCols)+'5" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="'+colName(tab.freezeCols)+'5" sqref="'+colName(tab.freezeCols)+'5"/>':'<pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A5" sqref="A5"/>')+'</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/>'+columns+'<sheetData>'+title+subtitle+headersXml+records+'</sheetData><mergeCells count="2"><mergeCell ref="A1:'+last+'1"/><mergeCell ref="A2:'+last+'2"/></mergeCells><autoFilter ref="A4:'+last+Math.max(4,endRow)+'"/><pageMargins left="0.25" right="0.25" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'+(tab.landscape?'<pageSetup paperSize="8" orientation="landscape" fitToWidth="1" fitToHeight="0"/>':'')+'</worksheet>';
  }
  function studentsDistinct(rows){return new Set(rows.map(r=>String(r[0]||'')).filter(Boolean)).size;}
  const contentTypes='<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+tabs.map((t,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>';
