@@ -142,7 +142,7 @@
  </aside>
  <div class="preview-area"><div class="preview-head"><div><h2>포스터 미리보기</h2><p>작성 분량에 따라 포스터 안의 상자 높이가 자동으로 바뀝니다. Enter 또는 '↵ 줄바꿈'으로 문단을 나눌 수 있습니다.</p></div></div>
   <div class="poster-frame"><div class="poster-shell" id="posterShell"><section class="poster" id="posterCanvas">
-    <div class="poster-header"><div class="flair"></div><div class="poster-school">2026 은행고등학교 아인슈타인 동아리</div><div class="poster-title" id="pTitle">연구제목: [연구 제목을 입력하세요]</div><div class="poster-researchers" id="pAuthors">연구자: [학번 이름, 학번 이름]</div></div>
+    <div class="poster-header"><div class="flair"></div><div class="poster-school">2026 은행고등학교 아인슈타인 동아리</div><div class="poster-title" id="pTitle">[연구 제목을 입력하세요]</div><div class="poster-researchers" id="pAuthors">연구자: [학번 이름, 학번 이름]</div></div>
     <div class="poster-grid">
      <div class="poster-column">
       <div class="poster-section" style="height:142px"><h3>01 연구 배경·필요성</h3><div class="body" data-out="background"></div></div>
@@ -206,7 +206,7 @@ function renderChart(){const data=graphRows();let area=$('pChart');if(!data.leng
  let out='<svg viewBox="0 0 370 150" role="img" aria-label="실험 결과 막대그래프"><line x1="35" y1="10" x2="35" y2="119" stroke="#91abb6" stroke-width="1"/><line x1="35" y1="119" x2="360" y2="119" stroke="#91abb6" stroke-width="1"/>';
  for(let k=0;k<4;k++){const v=lo+(hi-lo)*k/3;const y=115-(v-lo)*95/rng;out+='<line x1="35" y1="'+y.toFixed(1)+'" x2="359" y2="'+y.toFixed(1)+'" stroke="#dae7ec" stroke-dasharray="3 4"/><text x="29" y="'+(y+3).toFixed(1)+'" font-size="8" text-anchor="end" fill="#7791a0">'+Math.round(v*10)/10+'</text>';}
  data.forEach((d,i)=>{const x=39+i*col+col*.23;const w=col*.52;const valY=115-(d.value-lo)*95/rng;const top=Math.min(baseY,valY),height=Math.max(1,Math.abs(baseY-valY));out+='<rect x="'+x.toFixed(1)+'" y="'+top.toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+height.toFixed(1)+'" rx="2" fill="'+(i%2?'#57adad':'#247f89')+'"/>';out+='<text x="'+(x+w/2).toFixed(1)+'" y="'+Math.max(12,top-3).toFixed(1)+'" font-size="8" text-anchor="middle" fill="#174e5d">'+safe(d.value)+'</text><text x="'+(x+w/2).toFixed(1)+'" y="133" text-anchor="middle" font-size="8" fill="#526f80">'+safe(d.label.slice(0,8))+'</text>';});out+='</svg>';area.innerHTML=out;}
-function render(){ $('pTitle').textContent='연구제목: '+(q(model.title||'')||'[연구 제목을 입력하세요]');$('pAuthors').textContent='연구자: '+(q(model.researchers||'').replace(/\n/g,', ')||'[학번 이름, 학번 이름]')+(q(model.group||'')?'  |  모둠: '+q(model.group):'');
+function render(){ $('pTitle').textContent=(q(model.title||'')||'[연구 제목을 입력하세요]');$('pAuthors').textContent='연구자: '+(q(model.researchers||'').replace(/\n/g,', ')||'[학번 이름, 학번 이름]')+(q(model.group||'')?'  |  모둠: '+q(model.group):'');
  setOut('background',model.background);
  $('pQuestionHypothesis').textContent=(q(model.question||'')?'연구질문 · '+q(model.question)+'\n\n':'')+(q(model.hypothesis||'')?'가설 · '+q(model.hypothesis):'')||'큰 연구질문과 검증 가능한 가설을 작성하세요.';
  $('pMethods').textContent=['변인 · '+q(model.variables||''),'재료 · '+q(model.materials||''),'실험 절차 · '+q(model.method||'')].filter(s=>s.length>5).join('\n\n')||'변인 통제, 실험 재료 및 과정을 작성하세요.';
@@ -226,7 +226,8 @@ init();
 })();
 </script>
 <!-- [2026-12-03] AI 피드백 버튼 제거: AI 서버 응답 오류(503)로 실제 AI 검토가 제공되지 않음 -->
-<script src="./poster-format-v2.js?v=21"></script>
+<script src="./poster-format-v2.js?v=22"></script>
 <script src="./pdf-server-v1.js?v=22"></script>
 </body>
 </html>
+
