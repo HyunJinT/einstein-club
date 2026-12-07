@@ -40,7 +40,7 @@ async function saveToServer(manual){
  try{
   const result=await gasCall('saveEinsteinDraftV10',accessCode,snapshot,serverRevision);
   serverRevision=result.revision;lastServerSavedAt=result.savedAt;saveError=false;savedChange=seq;clearTimeout(retryTimer);
-  if(seq===changeCounter){isSaved=true;statusText('✓ 서버 저장 완료 · '+result.savedAt+' · 다른 컴퓨터에서 이어쓰기 가능');}
+  if(seq===changeCounter){isSaved=true;clearLocalCopy();statusText('✓ 서버 저장 완료 · '+result.savedAt+' · 다른 컴퓨터에서 이어쓰기 가능');}
   else{saveAgain=true;statusText('추가 변경 내용을 저장할 예정입니다…');}
   if(manual)notify('서버에 저장 완료되었습니다. 다른 컴퓨터에서 동일 코드로 이어 작성할 수 있습니다.');
   return true;
@@ -332,8 +332,7 @@ async function openSubmittedUpload(url){
   if(previewable&&win){win.location.replace(blobUrl);}
   else{
    if(win)win.close();
-   const a=document.createElement('a');a.href=blobUrl;a.download=filename;
-   document.body.appendChild(a);a.click();a.remove();
+   downloadBlob(blob,filename);
   }
   setTimeout(()=>URL.revokeObjectURL(blobUrl),120000);
   statusText(previous||'✓ 첨부파일 확인 완료');
@@ -503,7 +502,7 @@ function go(n){
 }
 let navRefreshTimer=null;
 function dirty(resetConfirm=true){
- changeCounter++;scheduleServerSave();isSaved=false;
+ changeCounter++;scheduleServerSave();isSaved=false;queueLocalCopy();
  if(resetConfirm){state.confirmed=false;checklist.pdf=false;}
  clearTimeout(navRefreshTimer);
  navRefreshTimer=setTimeout(function(){navRefreshTimer=null;renderNav();},180);
@@ -524,10 +523,84 @@ function handleChange(e){const t=e.target;if(t.dataset?.project&&['recordPrefere
 function cloneFromStorage(o){if(!o||typeof o!=='object'||!Array.isArray(o.projects)||!o.projects.length||o.projects.length>30)throw Error('유효한 아인슈타인 백업 파일이 아닙니다.');let base=fresh();const out={...base,...o};out.careerGoal=typeof out.careerGoal==='string'?out.careerGoal:'';out.researchTheme=typeof out.researchTheme==='string'?out.researchTheme:'';out.researchQuestion=typeof out.researchQuestion==='string'?out.researchQuestion:'';out.themeConnection=typeof out.themeConnection==='string'?out.themeConnection:'';out.projects=o.projects.map((p,i)=>{const merged={...makeProject(),...p,roles:Array.isArray(p.roles)?p.roles.filter(r=>PROJECT_ROLES.includes(r)):[],roleNotes:p.roleNotes&&typeof p.roleNotes==='object'?p.roleNotes:{}};if(!merged.summary&&p.primary)merged.summary=[p.results,p.analysis].filter(Boolean).join(' / ');merged.id=i+1;delete merged.primary;return merged;});seq=out.projects.length+1;{const ri=o.projects.findIndex(p=>p&&Number(p.id)===Number(o.resumeProjectId));out.resumeProjectId=ri>=0?ri+1:1;if(out.resumeField&&typeof out.resumeField==='object'){const mapId=v=>{if(!v)return '';const fi=o.projects.findIndex(p=>p&&String(p.id)===String(v));return fi>=0?String(fi+1):'';};out.resumeField={...out.resumeField,project:mapId(out.resumeField.project),roleNote:mapId(out.resumeField.roleNote)};}}out.evidence=Array.isArray(o.evidence)?o.evidence.filter(k=>EVIDENCES.some(e=>e[0]===k)).slice(0,3):[];out.evidenceNotes=o.evidenceNotes&&typeof o.evidenceNotes==='object'?o.evidenceNotes:{};out.confirmed=!!o.confirmed;return out;}
 function saveDraft(){saveToServer(true);}
 function loadDraft(){refreshServerDraft();}
-function downloadBlob(blob,name){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
+// [2026-12-07 모바일 수정] iPhone·iPad(모든 iOS 브라우저)와 일부 안드로이드·인앱 브라우저는 Apps Script 보안 iframe 안에서
+// <a download> 저장을 지원하지 않습니다. 이 페이지는 <base target="_top">이므로 링크가 전체 창을 blob 주소로 이동시켜
+// 작성 화면이 통째로 사라지는(리셋) 문제가 있었습니다. 모바일에서는 페이지 이동 없이 '저장 도우미' 창을 띄웁니다.
+var EIN_UA=navigator.userAgent||'';
+var EIN_IOS=/iP(hone|ad|od)/i.test(EIN_UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+var EIN_MOBILE=EIN_IOS||/Android|Mobile|KAKAOTALK|NAVER\(|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(EIN_UA);
+function downloadBlob(blob,name,opts){
+ opts=opts||{};
+ if(!EIN_MOBILE){
+  try{const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.target='_self';a.rel='noopener';a.style.display='none';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return;}catch(e){}
+ }
+ showSaveSheet(blob,name,opts);
+}
+window.__einsteinSaveFile=downloadBlob;
+function closeSaveSheet(){const o=document.getElementById('einSaveSheet');if(o)o.remove();document.body.style.overflow='';}
+function einSheet(titleText,descHtml){
+ closeSaveSheet();
+ const o=document.createElement('div');o.id='einSaveSheet';o.setAttribute('role','dialog');o.setAttribute('aria-modal','true');
+ o.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(20,32,44,.55);display:flex;align-items:flex-end;justify-content:center;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))';
+ const box=document.createElement('div');
+ box.style.cssText='background:#fff;border-radius:16px;max-width:560px;width:100%;max-height:88vh;overflow:auto;-webkit-overflow-scrolling:touch;padding:18px 16px;box-shadow:0 10px 40px rgba(0,0,0,.25);font-size:15px;line-height:1.6;color:#26384a';
+ const h=document.createElement('strong');h.textContent=titleText;h.style.cssText='display:block;font-size:17px;margin-bottom:6px';
+ const p=document.createElement('div');p.innerHTML=descHtml;p.style.cssText='font-size:14px;color:#4b6273;margin-bottom:12px';
+ box.append(h,p);o.append(box);
+ o.addEventListener('click',e=>{if(e.target===o)closeSaveSheet();});
+ document.body.append(o);document.body.style.overflow='hidden';
+ return box;
+}
+function sheetBtn(label,primary){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='display:block;width:100%;min-height:46px;margin:8px 0 0;border-radius:10px;font-size:16px;font-weight:700;cursor:pointer;touch-action:manipulation;'+(primary?'background:#236979;color:#fff;border:0':'background:#f3f7f9;color:#26384a;border:1px solid #cfdce4');return b;}
+async function copyText(text,area){
+ try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return true;}}catch(e){}
+ try{if(area){area.removeAttribute('readonly');area.focus();area.select();area.setSelectionRange(0,text.length);const ok=document.execCommand('copy');area.setAttribute('readonly','');area.blur();return ok;}}catch(e){}
+ return false;
+}
+function showSaveSheet(blob,name,opts){
+ const isText=typeof opts.text==='string';
+ const box=einSheet('파일 저장하기 · '+name,
+  '이 기기(아이폰·아이패드·일부 모바일 브라우저)는 이 화면 안에서 바로 내려받기가 되지 않아 아래 방법으로 저장합니다.'+
+  '<br><strong>작성 내용은 서버에 자동저장되므로 화면을 닫거나 새로고침하지 않아도 됩니다.</strong>');
+ let file=null;try{file=new File([blob],name,{type:blob.type||'application/octet-stream'});}catch(e){}
+ const canShareFile=!!(file&&navigator.share&&navigator.canShare&&(()=>{try{return navigator.canShare({files:[file]});}catch(e){return false;}})());
+ if(canShareFile){
+  const b=sheetBtn(EIN_IOS?'공유 → "파일에 저장"으로 보관':'공유·저장하기',true);
+  b.addEventListener('click',async()=>{try{await navigator.share({files:[file],title:name});closeSaveSheet();notify('저장(공유)을 완료했습니다.');}catch(e){if(e&&e.name==='AbortError')return;notify('이 화면에서는 공유 기능이 막혀 있습니다. 아래 다른 방법을 이용하세요.');b.disabled=true;}});
+  box.append(b);
+ }
+ if(isText){
+  const area=document.createElement('textarea');area.value=opts.text;area.readOnly=true;area.rows=6;
+  area.style.cssText='width:100%;box-sizing:border-box;margin-top:10px;font-size:16px;font-family:monospace;border:1px solid #cfdce4;border-radius:10px;padding:8px';
+  const c=sheetBtn('백업 내용 전체 복사',!canShareFile);
+  c.addEventListener('click',async()=>{const ok=await copyText(opts.text,area);notify(ok?'복사했습니다. 메모 앱·카카오톡 나에게 보내기 등에 붙여넣어 보관하세요.':'자동 복사가 막혀 있습니다. 상자 안 글자를 길게 눌러 전체 선택 후 복사하세요.');});
+  const tip=document.createElement('p');tip.style.cssText='font-size:13px;color:#667e91;margin:8px 0 0';
+  tip.textContent='복원할 때는 [백업 불러오기] → 복사해 둔 내용을 붙여넣으면 됩니다.';
+  box.append(c,area,tip);
+ }
+ if(opts.pdf){
+  const w=sheetBtn('새 창에서 PDF 열기 (열린 뒤 공유 → 파일에 저장)',!canShareFile);
+  w.addEventListener('click',()=>{const win=window.open('','_blank');if(!win){notify('팝업이 차단되었습니다. 브라우저 설정에서 팝업을 허용하세요.');return;}try{win.location.href=URL.createObjectURL(blob);}catch(e){try{win.close();}catch(_){}notify('이 브라우저에서는 새 창으로 열 수 없습니다. 아래 인쇄용 PDF를 이용하세요.');}});
+  const pr=sheetBtn('▤ 인쇄 화면에서 PDF로 저장',false);
+  pr.addEventListener('click',()=>{closeSaveSheet();printPdf();});
+  box.append(w,pr);
+ }
+ const x=sheetBtn('닫기',false);x.addEventListener('click',closeSaveSheet);box.append(x);
+}
 function fileStem(){return `${state.studentId||'학번'}_${(state.name||'이름').replace(/[\\/:*?"<>|\s]/g,'')}_아인슈타인_활동기록_2026`;}
-function backup(){const b=new Blob([JSON.stringify({...state,backupVersion:1},null,2)],{type:'application/json;charset=utf-8'});downloadBlob(b,fileStem()+'.json');notify('백업 파일을 저장했습니다. 이 파일에는 작성한 개인정보가 포함되어 있습니다.');}
-async function importJSON(file){if(!file)return;if(file.size>2e6){notify('백업 파일이 너무 큽니다.');return;}try{const obj=JSON.parse(await file.text());if(!confirm('불러온 파일로 현재 작성 내용을 덮어쓸까요?'))return;const loaded=cloneFromStorage(obj);if(!verifiedStudent||loaded.studentId!==verifiedStudent.studentId||loaded.name!==verifiedStudent.name)throw Error('백업 파일의 학번·이름이 로그인 정보와 다릅니다.');state=loaded;activeProjectId=state.projects[0].id;dirty();go(0);notify('백업 파일을 불러왔습니다.');}catch{notify('백업 파일 형식이 올바르지 않습니다.');}}
+function backup(){const json=JSON.stringify({...state,backupVersion:1},null,2);const b=new Blob([json],{type:'application/json;charset=utf-8'});downloadBlob(b,fileStem()+'.json',{text:json});if(!EIN_MOBILE)notify('백업 파일을 저장했습니다. 이 파일에는 작성한 개인정보가 포함되어 있습니다.');}
+function readFileText(file){if(file.text)return file.text();return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result||''));r.onerror=()=>rej(r.error||Error('파일을 읽지 못했습니다.'));r.readAsText(file,'utf-8');});}
+async function importJSON(file){if(!file)return;if(file.size>2e6){notify('백업 파일이 너무 큽니다.');return;}let text='';try{text=await readFileText(file);}catch(e){notify('백업 파일을 읽지 못했습니다.');return;}importBackupText(text);}
+function importBackupText(text){let obj;try{obj=JSON.parse(String(text||'').trim());}catch{notify('백업 파일 형식이 올바르지 않습니다.');return false;}try{if(!confirm('불러온 백업으로 현재 작성 내용을 덮어쓸까요?'))return false;const loaded=cloneFromStorage(obj);if(!verifiedStudent||loaded.studentId!==verifiedStudent.studentId||loaded.name!==verifiedStudent.name)throw Error('백업 파일의 학번·이름이 로그인 정보와 다릅니다.');state=loaded;activeProjectId=state.projects[0].id;dirty();go(0);notify('백업을 불러왔습니다. 서버에도 자동저장합니다.');return true;}catch(e){notify(e&&e.message?e.message:'백업 파일 형식이 올바르지 않습니다.');return false;}}
+function showRestoreSheet(){
+ const box=einSheet('백업 불러오기','저장해 둔 백업 파일을 고르거나, 복사해 둔 백업 내용을 붙여넣으세요.');
+ const f=sheetBtn('백업 파일(.json) 선택',true);f.addEventListener('click',()=>{closeSaveSheet();$('jsonImport').click();});
+ const area=document.createElement('textarea');area.rows=6;area.placeholder='복사해 둔 백업 내용을 여기에 붙여넣기';
+ area.style.cssText='width:100%;box-sizing:border-box;margin-top:12px;font-size:16px;font-family:monospace;border:1px solid #cfdce4;border-radius:10px;padding:8px';
+ const go2=sheetBtn('붙여넣은 내용으로 복원',false);go2.addEventListener('click',()=>{if(!area.value.trim()){notify('붙여넣은 내용이 없습니다.');return;}if(importBackupText(area.value))closeSaveSheet();});
+ const x=sheetBtn('닫기',false);x.addEventListener('click',closeSaveSheet);
+ box.append(f,area,go2,x);
+}
 function validForPdf(){
  const e=errors();
  if(e.length){
@@ -544,7 +617,7 @@ const DEFAULT_FORM_URL='https://forms.gle/NQSxPb4DzJkCVMiy8';
 function formOpen(){const url=DEFAULT_FORM_URL||safeGet(FORM_KEY);if(!url){notify('제출 구글폼 주소를 먼저 설정해 주세요.');return;}if(!checklist.pdf){notify('먼저 활동 기록 PDF를 저장하고 ① PDF 저장 확인에 체크해 주세요.');return;}try{const u=new URL(url);if(u.protocol!=='https:'||!['docs.google.com','forms.gle'].includes(u.hostname))throw Error();window.open(u.href,'_blank','noopener,noreferrer');notify('새 창이 열리지 않으면 아래의 제출 주소 링크를 눌러 주세요.');}catch{notify('구글폼 주소가 올바르지 않습니다.');}}
 // PDF output: fully offline, direct download, page images to avoid Korean font dependencies.
 // Alternate native printing offers selectable/searchable text.
-async function directPdf(){if(!validForPdf())return;const btn=$('downloadPdfBtn');btn.disabled=true;btn.textContent='PDF 생성 중…';try{await new Promise(r=>setTimeout(r,40));const pages=drawPDFPages();const bytes=await buildPDF(pages);downloadBlob(new Blob([bytes],{type:'application/pdf'}),fileStem()+'.pdf');checklist.pdf=true;notify(`PDF ${pages.length}쪽을 저장했습니다. 파일을 준비한 뒤 앱 안에서 최종 제출해 주세요.`);render();}catch(e){console.error(e);notify('PDF 생성에 실패했습니다. 인쇄용 PDF 버튼을 이용하세요.');if(btn.isConnected){btn.disabled=false;btn.textContent='↓ 활동 기록 PDF 저장';}}}
+async function directPdf(){if(!validForPdf())return;const btn=$('downloadPdfBtn');btn.disabled=true;btn.textContent='PDF 생성 중…';try{await new Promise(r=>setTimeout(r,40));const pages=drawPDFPages();const bytes=await buildPDF(pages);downloadBlob(new Blob([bytes],{type:'application/pdf'}),fileStem()+'.pdf',{pdf:true});checklist.pdf=true;notify(`PDF ${pages.length}쪽을 저장했습니다. 파일을 준비한 뒤 앱 안에서 최종 제출해 주세요.`);render();}catch(e){console.error(e);notify('PDF 생성에 실패했습니다. 인쇄용 PDF 버튼을 이용하세요.');if(btn.isConnected){btn.disabled=false;btn.textContent='↓ 활동 기록 PDF 저장';}}}
 function drawPDFPages(){const W=595,H=842,scale=2.25,margin=47,contentW=W-2*margin;const canvases=[];let canvas,ctx,y=0,pg=0;const col={ink:'#26384a',muted:'#667e91',blue:'#2b7794',line:'#d8e5eb',light:'#eaf4f7',teal:'#168a85'};
 function newPage(){canvas=document.createElement('canvas');canvas.width=Math.round(W*scale);canvas.height=Math.round(H*scale);ctx=canvas.getContext('2d',{alpha:false});ctx.scale(scale,scale);ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);pg++;canvases.push(canvas);ctx.fillStyle=col.teal;ctx.fillRect(margin,34,32,3);ctx.font='bold 9px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';ctx.fillStyle=col.muted;ctx.fillText('EINSTEIN SCIENCE CLUB · 2026',margin,27);ctx.strokeStyle=col.line;ctx.beginPath();ctx.moveTo(margin,804);ctx.lineTo(W-margin,804);ctx.stroke();y=61;}
 function ensure(h){if(y+h>783)newPage();}
@@ -580,8 +653,77 @@ if(t.dataset.viewUpload!==undefined){openSubmittedUpload(t.dataset.viewUpload);r
 if(t.id==='editAfterSubmitBtn'){submitReceipt=null;editingAfterSubmit=true;state.editingSubmissionDraft=true;state.resumeStep=4;dirty(false);render();return;}if(t.id==='draftSaveBtn'){saveDraft();return;}if(t.id==='draftLoadBtn'){loadDraft();return;}if(t.id==='backupBtn'){backup();return;}if(t.id==='downloadPdfBtn'){directPdf();return;}if(t.id==='submitAppBtn'){submitApp();return;}if(t.id==='printPdfBtn'){printPdf();return;}if(t.id==='saveFormURL'){saveFormUrl();return;}if(t.id==='openFormBtn'){formOpen();return;}if(t.id==='resetBtn'){if(!confirm('이 기기의 현재 작성 내용과 임시저장을 모두 삭제할까요? 이 작업은 되돌릴 수 없습니다.'))return;safeRemove(STORAGE_KEY);state=fresh();if(verifiedStudent){state.studentId=verifiedStudent.studentId;state.name=verifiedStudent.name;state.position=verifiedStudent.leader?'모둠 조장':'직책 없음';}activeProjectId=state.projects[0].id;checklist={pdf:false,original:false};isSaved=false;dirty();go(0);notify('현재 기록을 비웠습니다. 서버에도 빈 초안으로 자동저장합니다.');return;}});
 $('jsonImport').addEventListener('change',e=>{importJSON(e.target.files?.[0]);e.target.value='';});
 // Backup-file restore entry is available from the keyboard/accessibility button, and both draft toolbar actions.
-const restore=document.createElement('button');restore.type='button';restore.className='btn';restore.textContent='백업 불러오기';restore.title='JSON 백업 파일에서 복원';restore.addEventListener('click',()=>$('jsonImport').click());$('backupBtn').after(restore);
+const restore=document.createElement('button');restore.type='button';restore.className='btn';restore.textContent='백업 불러오기';restore.title='JSON 백업 파일에서 복원';restore.addEventListener('click',()=>{if(EIN_MOBILE)showRestoreSheet();else $('jsonImport').click();});$('backupBtn').after(restore);
 // Ctrl/Cmd+S uses manual browser-local draft save.
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();saveDraft();}});
+// ===== [2026-12-07 모바일 안정화] =====
+// (1) iOS는 앱 전환·메모리 부족 시 페이지를 자동 새로고침합니다. 로그인 세션을 이 탭(sessionStorage)에만 보관했다가
+//     새로고침되면 자동으로 다시 열어 '처음 화면으로 리셋'되지 않게 합니다. 탭을 닫으면 지워집니다.
+// (2) 화면을 벗어날 때(홈 버튼·앱 전환·탭 전환) 2.6초 자동저장을 기다리지 않고 즉시 서버 저장합니다.
+// (3) 서버 저장 전에 페이지가 사라지면, 이 기기에 남은 임시 사본으로 복구할지 묻습니다.
+var localCopyTimer=null;
+function einSessionGet(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
+function einSessionSet(k,v){try{sessionStorage.setItem(k,v)}catch(e){}}
+function einSessionDel(k){try{sessionStorage.removeItem(k)}catch(e){}}
+function localKey(){return verifiedStudent?STORAGE_KEY+'_'+verifiedStudent.studentId:'';}
+function writeLocalCopy(){const k=localKey();if(!k||!serverEditAllowed)return;if(changeCounter===savedChange&&!saveInFlight)return;safeSet(k,JSON.stringify({savedAt:Date.now(),studentId:verifiedStudent.studentId,name:verifiedStudent.name,state:state}));}
+function queueLocalCopy(){clearTimeout(localCopyTimer);localCopyTimer=setTimeout(writeLocalCopy,400);}
+function clearLocalCopy(){clearTimeout(localCopyTimer);const k=localKey();if(k)safeRemove(k);}
+const EIN_SESSION_KEY='einstein_student_session_v1';
+window.addEventListener('einstein:verified',function(e){
+ const v=e.detail||{};
+ if(/^U[0-9A-F]{64}$/.test(String(v.code||'')))einSessionSet(EIN_SESSION_KEY,JSON.stringify({studentId:String(v.studentId),name:String(v.name),leader:!!v.leader,code:v.code,at:Date.now()}));
+ if(!serverEditAllowed||!verifiedStudent)return;
+ let local=null;try{local=JSON.parse(safeGet(localKey())||'null');}catch(err){local=null;}
+ if(!local||!local.state||String(local.studentId)!==String(verifiedStudent.studentId))return;
+ if(JSON.stringify(local.state)===JSON.stringify(state)){safeRemove(localKey());return;}
+ setTimeout(function(){
+  const when=new Date(Number(local.savedAt)||Date.now()).toLocaleString('ko-KR');
+  if(!confirm('이 기기에 서버에 저장되지 못한 작성 내용이 남아 있습니다 ('+when+').\n이 내용으로 복구할까요?\n\n[취소]를 누르면 서버에 저장된 내용을 그대로 사용합니다.')){safeRemove(localKey());return;}
+  try{
+   const loaded=cloneFromStorage(local.state);loaded.studentId=verifiedStudent.studentId;loaded.name=verifiedStudent.name;
+   state=loaded;
+   editingAfterSubmit=!!(lastReceipt&&state.editingSubmissionDraft);
+   step=(lastReceipt&&!editingAfterSubmit)?4:Math.min(4,Math.max(0,Number(state.resumeStep)||0));
+   activeProjectId=state.projects.some(p=>p.id===Number(state.resumeProjectId))?Number(state.resumeProjectId):state.projects[0].id;
+   dirty(false);render();notify('저장되지 못했던 작성 내용을 복구했습니다. 곧 서버에 자동저장합니다.');
+  }catch(err){notify('복구 실패: '+(err&&err.message||err));}
+ },350);
+});
+function flushBeforeHide(){
+ if(!verifiedStudent||!serverEditAllowed)return;
+ if(changeCounter!==savedChange||saveInFlight){clearTimeout(localCopyTimer);writeLocalCopy();}
+ if(changeCounter!==savedChange&&!saveInFlight&&!submitBusy){clearTimeout(saveTimer);saveToServer(false);}
+}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')flushBeforeHide();});
+window.addEventListener('pagehide',flushBeforeHide);
+window.addEventListener('blur',function(){if(EIN_MOBILE)flushBeforeHide();});
+(function autoResume(){
+ const gate=$('studentLoginGate'),ws=$('studentWorkspace'),fb=$('studentLoginFeedback');
+ if(!gate||!ws||gate.hidden||document.body.classList.contains('einstein-deadline-closed'))return;
+ let s=null;try{s=JSON.parse(einSessionGet(EIN_SESSION_KEY)||'null');}catch(e){s=null;}
+ if(!s)return;
+ if(!/^U[0-9A-F]{64}$/.test(String(s.code||''))||!/^\d{5}$/.test(String(s.studentId||''))||!String(s.name||'').trim()||Date.now()-Number(s.at||0)>12*3600*1000){einSessionDel(EIN_SESSION_KEY);return;}
+ if(!IN_GAS)return;
+ if(fb)fb.textContent='이전 로그인으로 작성 화면을 다시 여는 중입니다…';
+ gasCall('lookupEinsteinStudentByCode',s.code).then(function(v){
+  if(verifiedStudent||gate.hidden||document.body.classList.contains('einstein-deadline-closed'))return;
+  if(!v||typeof v!=='object')throw Error('세션 확인 실패');
+  if(v.studentId&&String(v.studentId)!==String(s.studentId))throw Error('세션 불일치');
+  const detail=Object.assign({},v,{studentId:String(s.studentId),name:String(s.name),leader:!!s.leader,code:s.code});
+  window.__einsteinStudentIdentity=detail;
+  gate.hidden=true;ws.hidden=false;document.body.classList.add('einstein-auth');
+  const idEl=$('studentIdentity');if(idEl)idEl.textContent='인증 완료 · '+detail.studentId+' '+detail.name+(detail.leader?' · 모둠 조장':'');
+  if(fb)fb.textContent='';
+  window.dispatchEvent(new CustomEvent('einstein:verified',{detail:detail}));
+ }).catch(function(){
+  einSessionDel(EIN_SESSION_KEY);
+  if(fb&&!verifiedStudent)fb.textContent='로그인이 만료되었습니다. 다시 로그인해 주세요. 작성 내용은 서버에 보관되어 있습니다.';
+ });
+})();
+// (5) 마감일 안내 문구 통일: 12월 16일 23:59 (한국시간)
+(function(){try{document.querySelectorAll('.student-login-note strong, .footer-note').forEach(function(el){if(/12월\s*6일/.test(el.textContent))el.textContent=el.textContent.replace(/12월\s*6일/g,'12월 16일');});}catch(e){}})();
+// (4) 아이폰에서 입력칸을 누를 때 화면이 확대되는 현상 방지(글자 16px 미만이면 자동 확대), 더블탭 확대 방지
+(function(){try{const st=document.createElement('style');st.textContent='html{-webkit-text-size-adjust:100%;text-size-adjust:100%}@media (hover:none) and (pointer:coarse){input,select,textarea{font-size:16px!important}}button,.btn,select,label{touch-action:manipulation}';document.head.appendChild(st);}catch(e){}})();
 render();
 })();

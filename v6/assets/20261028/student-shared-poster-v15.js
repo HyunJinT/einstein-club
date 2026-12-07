@@ -79,7 +79,7 @@ async function openPdf(id,button){
   }
   const blob=new Blob(parts,{type:'application/pdf'}),url=URL.createObjectURL(blob);
   if(tab&&!tab.closed)tab.location.href=url;
-  else{const a=document.createElement('a');a.href=url;a.download='아인슈타인_연구포스터.pdf';a.click();}
+  else if(window.__einsteinSaveFile){window.__einsteinSaveFile(blob,'아인슈타인_연구포스터.pdf',{pdf:true});}else{const a=document.createElement('a');a.href=url;a.download='아인슈타인_연구포스터.pdf';a.target='_self';a.click();}
   setTimeout(()=>URL.revokeObjectURL(url),120000);
  }catch(e){if(tab&&!tab.closed)tab.document.body.textContent='PDF 열기 실패: '+e.message;alert('PDF 열기 실패: '+e.message);}
  finally{button.disabled=false;}
