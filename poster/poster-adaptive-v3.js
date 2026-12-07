@@ -595,7 +595,22 @@ function fitHeader(){
  const header=poster.querySelector('.poster-header'),title=$('pTitle'),authors=$('pAuthors');
  title.style.setProperty('max-height','none','important');
  authors.style.setProperty('max-height','none','important');
- title.style.fontSize='28px';authors.style.fontSize='12px';
+ // Keep the complete title on one line; never remove characters or add an ellipsis.
+ title.style.setProperty('white-space','nowrap','important');
+ title.style.setProperty('line-height','1.16','important');
+ title.style.setProperty('text-overflow','clip','important');
+ title.style.letterSpacing='0px';
+ let titleSize=28;
+ title.style.fontSize=titleSize+'px';
+ if(title.scrollWidth>title.clientWidth){
+  title.style.letterSpacing='-0.3px';
+  titleSize=Math.max(1,Math.floor(28*title.clientWidth/Math.max(1,title.scrollWidth)*4)/4);
+  title.style.fontSize=titleSize+'px';
+  while(titleSize>1&&title.scrollWidth>title.clientWidth){
+   titleSize=Math.max(1,titleSize-.25);title.style.fontSize=titleSize+'px';
+  }
+ }
+ authors.style.fontSize='12px';
  headerHeight=Math.max(130,Math.ceil(23+poster.querySelector('.poster-school').offsetHeight+9+title.offsetHeight+7+authors.offsetHeight+15));
  header.style.setProperty('height',headerHeight+'px','important');
 }
