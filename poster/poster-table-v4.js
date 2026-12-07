@@ -123,10 +123,10 @@ function draw(){
  area.replaceChildren(svg);
  const xLabel=(xName?.value.trim()||'조작 변인')+(xUnit?.value.trim()?' ('+xUnit.value.trim()+')':'');
  const yLabel=(yName?.value.trim()||'종속 변인')+(yUnit?.value.trim()?' ('+yUnit.value.trim()+')':'');
- svg.appendChild(svgEl('text',{x:185,y:166,'text-anchor':'middle','font-size':8,fill:'#557789'},xLabel.slice(0,43)));
- svg.appendChild(svgEl('text',{x:185,y:13,'text-anchor':'middle','font-size':8,fill:'#557789'},yLabel.slice(0,43)));
+ svg.appendChild(svgEl('text',{'data-axis-label':'x',x:L+W,y:166,'text-anchor':'end','font-size':8,fill:'#557789'},xLabel.slice(0,43)));
+ svg.appendChild(svgEl('text',{'data-axis-label':'y',x:5,y:13,'text-anchor':'start','font-size':8,fill:'#557789'},yLabel.slice(0,43)));
  svg.setAttribute('data-einstein-graph-v4','1');
- const title=$('pGraphTitle');if(title&&!document.querySelector('[data-key="graphTitle"]')?.value.trim())title.textContent='연구 결과 그래프';
+ const title=$('pGraphTitle');if(title)title.closest('.result-number').style.display='none';
  const unit=$('pGraphUnit');if(unit)unit.textContent=yLabel;
 }
 const observedChart=$('pChart');
@@ -150,7 +150,7 @@ if(previewMeta)previewMeta.textContent='A1 · 세로형 · 594 × 841 mm';
 function viewFix(){const width=shell.getBoundingClientRect().width;if(width>0){shell.style.height=(width*1120/792)+'px';poster.style.setProperty('--scale',String(width/792));}}
 window.addEventListener('resize',()=>requestAnimationFrame(viewFix));
 const nativeInput=document.querySelector('[data-key="graphTitle"]');
-if(nativeInput)nativeInput.addEventListener('input',()=>requestAnimationFrame(draw));
+if(nativeInput){nativeInput.closest('.field').hidden=true;nativeInput.addEventListener('input',()=>requestAnimationFrame(draw));}
 const prevPdf=$('savePdf')?.onclick;
 if($('savePdf'))$('savePdf').onclick=function(e){viewFix();draw();if(prevPdf)prevPdf.call(this,e);};
 const prevBackup=$('saveJson')?.onclick;
@@ -158,3 +158,4 @@ if($('saveJson'))$('saveJson').onclick=function(e){saveOptions();if(prevBackup)p
 rowsUI();viewFix();setTimeout(()=>{viewFix();draw();},200);
 window.__einsteinPosterGraphV4={getType:()=>options.type,getXAxis:()=>options.xAxis,getRows:()=>rows.filter(r=>r.condition.trim()&&Number.isFinite(+r.value))};
 })();
+
