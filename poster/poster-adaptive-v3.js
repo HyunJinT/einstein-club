@@ -6,11 +6,11 @@ if(!poster||!pdf)return;
 const K='einstein_poster_photos_v3',MAX=3;
 const photoSizes={method:'auto',result:'auto'};
 const validPhotoSizes=['auto','70','85','100'];
-const limits={title:48,researchers:105,group:20,abstract:110,background:105,question:90,hypothesis:125,variables:95,materials:75,method:190,results:155,graphTitle:24,graphData:500,graphXLabel:28,graphXUnit:12,graphYLabel:28,graphUnit:12,discussion:215,limitations:95,conclusion:175,followup:100,references:150,contributions:150};
+const limits={title:120,researchers:240,group:20,abstract:110,background:105,question:90,hypothesis:125,variables:250,materials:250,method:700,results:155,graphTitle:24,graphData:500,graphXLabel:28,graphXUnit:12,graphYLabel:28,graphUnit:12,discussion:215,limitations:95,conclusion:175,followup:100,references:150,contributions:150};
 
 const sharedGroups=[
  {fields:['question','hypothesis'],budget:165},
- {fields:['variables','materials','method'],budget:215},
+ {fields:['variables','materials','method'],budget:1000},
  {fields:['abstract','results'],budget:175},
  {fields:['discussion','limitations'],budget:255},
  {fields:['conclusion','followup'],budget:225}
@@ -46,8 +46,8 @@ window.__einsteinPosterCapsV7={limits,sharedGroups,effectiveCap,sharedOverflow,r
 const photos={method:[],result:[]};
 const AUTO_FIT_KEY='einstein_poster_auto_fit_v1';
 const autoFitButton=$('posterAutoFit');
-let autoFit=false;
-try{autoFit=localStorage.getItem(AUTO_FIT_KEY)==='1';}catch(_){}
+let autoFit=true;
+try{autoFit=localStorage.getItem(AUTO_FIT_KEY)!=='0';}catch(_){}
 poster.classList.toggle('poster-auto-fit',autoFit);
 // [2026-12-02] '배치 바꾸기': 기본 배치(내용이 많을 때)와 균형 배치(빈 공간 없이 꽉 채움)를 오갑니다.
 // 바꾼 배치에서 글이 잘리면 자동으로 이전 배치로 되돌려 출력 불가 상태가 되지 않게 합니다.
@@ -313,6 +313,7 @@ function renderCompositeSections(){
   const visible=g.items.filter(item=>item.value.length);
   if(!visible.length)visible.push({key:'empty',label:'',value:'내용을 입력하세요.'});
   setGridRows(node,visible,g.cls);
+  for(const part of node.children)part.style.removeProperty('display');
  }
 }
 // Measure and size content cards using actual rendered text, not fixed input quotas.
@@ -433,7 +434,7 @@ function layoutAutoFit(){
  const height=grid.clientHeight-padTop-8;
  const warnings=[];
  // [2026-12-02] 글자 수 추정 대신 실제로 그려 본 높이(기준 글자 14px)로 칸 높이를 나눕니다.
- const BASE_FONT=13;
+ const BASE_FONT=14;
  function need(card){
   if(card.querySelector('.poster-chart'))return {kind:'chart',h:Math.round(width*0.62)+58};
   if(card.querySelector('.photo-box'))return {kind:'photo',h:190};
@@ -444,11 +445,11 @@ function layoutAutoFit(){
   const body=card.querySelector('.body');
   const saved=body?[body.style.maxHeight,body.style.overflow]:null;
   if(body){body.style.setProperty('max-height','none','important');body.style.setProperty('overflow','visible','important');}
-  if(parts.length)parts.forEach(p=>p.style.fontSize=(BASE_FONT-1)+'px');else if(body)body.style.fontSize=BASE_FONT+'px';
+  if(parts.length)parts.forEach(p=>p.style.fontSize='13px');else if(body)body.style.fontSize=BASE_FONT+'px';
   const h=Math.ceil(card.scrollHeight)+4;
   if(body){body.style.removeProperty('max-height');body.style.removeProperty('overflow');if(saved[0])body.style.maxHeight=saved[0];}
   card.style.removeProperty('height');
-  return {kind:'text',h:Math.max(73,h)};
+  return {kind:'text',h:Math.max(65,h)};
  }
  // 아래쪽 논의 카드를 실제 필요 높이 기준으로 덜 찬 열에 보냅니다.
  const needs=new Map();
@@ -456,7 +457,10 @@ function layoutAutoFit(){
  left.splice(0,left.length,...on(columns[0]));right.splice(0,right.length,...on(columns[1]));
  for(const card of on(columns[2]))needs.set(card,need(card));
  const colNeed=items=>items.reduce((s,c)=>s+needs.get(c).h,0)+gapY*Math.max(0,items.length-1);
- for(const card of on(columns[2]))(colNeed(left)<=colNeed(right)?left:right).push(card);
+ on(columns[2]).forEach((card,i)=>{
+  const target=autoFit?(colNeed(left)<=colNeed(right)?left:right):(i%2?right:left);
+  target.push(card);
+ });
  while(left.length-right.length>=2&&colNeed(left)>colNeed(right))right.unshift(left.pop());
  while(right.length-left.length>=2&&colNeed(right)>colNeed(left))left.push(right.shift());
  function place(items,col){
@@ -473,13 +477,15 @@ function layoutAutoFit(){
    sizes=sizes.map((h,i)=>h+(ws?extra*w[i]*(req[i].kind==='text'?req[i].h:150)/ws:0));
   }else{
    // 모자라면 사진·그래프를 최소로 줄이고 나머지 글 칸을 비율대로 줄입니다(글자는 자동으로 작아짐).
-   const mins=req.map(r=>r.kind==='photo'?170:r.kind==='chart'?Math.min(r.h,190):73);
-   sizes=req.map((r,i)=>r.kind==='text'?r.h:mins[i]);
-   const fixed=sizes.reduce((s,h,i)=>s+(req[i].kind==='text'?0:h),0);
-   const textSum=req.reduce((s,r)=>s+(r.kind==='text'?r.h:0),0);
-   const ratio=textSum?Math.max(0,(available-fixed)/textSum):1;
-   sizes=sizes.map((h,i)=>req[i].kind==='text'?Math.max(60,h*Math.min(1,ratio)):h);
-   if(fixed+textSum*ratio>available+4||ratio<0.55)warnings.push('자동 맞춤 항목이 너무 많음');
+   // Reserve a heading plus readable body space even for a short follow-up card.
+   const mins=req.map((r,i)=>r.kind==='photo'?120:r.kind==='chart'?160:Math.min(r.h,items[i].querySelector('.poster-method-part,.poster-summary-part,.poster-composite-part')?120:90));
+   const floor=mins.reduce((sum,h)=>sum+h,0);
+   const room=Math.max(0,available-floor);
+   const demand=req.map((r,i)=>Math.max(0,r.h-mins[i]));
+   const totalDemand=demand.reduce((sum,h)=>sum+h,0);
+   sizes=mins.map((h,i)=>h+(totalDemand?room*demand[i]/totalDemand:0));
+   if(floor>available+1)warnings.push('자동 맞춤 항목이 너무 많음');
+
   }
   let y=padTop;
   items.forEach((card,i)=>{
@@ -530,8 +536,8 @@ function optionalSectionLayout(){
  const hasCredits=!!(getFieldValue('references').trim()||getFieldValue('contributions').trim());
  display(footer,hasCredits);
  const grid=poster.querySelector('.poster-grid');
- const height=hasCredits?'882px':'990px';
- if(grid&&grid.style.height!==height)grid.style.height=height;
+ const height=(1120-headerHeight-(hasCredits?108:0))+'px';
+ if(grid)grid.style.setProperty('height',height,'important');
  if(autoFit)return layoutAutoFit();
  const warnings=[];
  const left=fitStack(column1,[
@@ -555,62 +561,77 @@ function optionalSectionLayout(){
 function fitGroup(area,parts,max,min){
  if(!area||!area.getClientRects().length||!parts.length)return true;
  let size=max;
+ const groupOverflow=()=>area.scrollHeight>area.clientHeight+1||parts.some(p=>p.getClientRects().length&&(p.scrollHeight>p.clientHeight+1||p.scrollWidth>p.clientWidth+1));
  const apply=()=>parts.forEach(p=>{p.style.fontSize=size+'px';});
  apply();
- while(size>min&&area.scrollHeight>area.clientHeight+1){size=Math.max(min,size-.5);apply();}
- return area.scrollHeight<=area.clientHeight+1;
+ while(size>min&&groupOverflow()){size=Math.max(min,size-.5);apply();}
+ return !groupOverflow();
 }
 function fitComposite(){
- if(autoFit){
-  const bad=[];
-  for(const [id,cls,name] of [['pQuestionHypothesis','.poster-composite-part','연구질문·가설'],['pSummary','.poster-summary-part','연구 개요·주요 결과'],['pMethods','.poster-method-part','실험 방법']]){
-   const area=$(id);if(!area||!area.getClientRects().length)continue;
-   const parts=[...area.querySelectorAll(cls)].filter(p=>p.getClientRects().length);
-   if(!fitGroup(area,parts,22,8.5))bad.push(name);
-  }
-  return bad;
- }
  const bad=[];
- const box=$('pQuestionHypothesis');
- if(box){
-   const parts=[...box.querySelectorAll('.poster-composite-part')];
-   for(const part of parts){if(part.getClientRects().length&& !fitOne(part,autoFit?22:12,8))bad.push('연구질문·가설');}
- }
- const summary=$('pSummary');
- if(summary){for(const part of summary.querySelectorAll('.poster-summary-part')){if(part.getClientRects().length&& !fitOne(part,autoFit?22:12,8.5))bad.push('연구 개요·주요 결과');}}
- const methods=$('pMethods');
- if(methods){
-   const parts=[...methods.querySelectorAll('.poster-method-part')];
-   for(const part of parts){if(part.getClientRects().length&& !fitOne(part,autoFit?22:12,8.5))bad.push('실험 방법');}
- }
- for(const [id,name] of [['pQuestionHypothesis','연구질문·가설'],['pSummary','연구 개요·주요 결과'],['pMethods','실험 방법']]){
-  const area=$(id);
-  if(area&&area.getClientRects().length&&area.scrollHeight>area.clientHeight+2)bad.push(name);
+ for(const [id,cls,name] of [['pQuestionHypothesis','.poster-composite-part','연구질문·가설'],['pSummary','.poster-summary-part','연구 개요·주요 결과'],['pMethods','.poster-method-part','실험 방법']]){
+  const area=$(id);if(!area||!area.getClientRects().length)continue;
+  const parts=[...area.querySelectorAll(cls)].filter(p=>p.getClientRects().length);
+  if(!fitGroup(area,parts,13,8.5))bad.push(name);
  }
  return bad;
 }
+
 function analyze(){
  let bad=[];
  for(const el of poster.querySelectorAll('.poster-section .body:not(#pQuestionHypothesis):not(#pMethods):not(#pSummary)')){
   if(!el.getClientRects().length)continue;
-  if(!fitOne(el,autoFit?22:14,8.5)){const title=el.closest('.poster-section')?.querySelector('h3')?.textContent||'본문';bad.push(title);}
+  if(!fitOne(el,14,8.5)){const title=el.closest('.poster-section')?.querySelector('h3')?.textContent||'본문';bad.push(title);}
  }
  bad.push(...fitComposite());
- if(!fitOne($('pTitle'),28,17,5))bad.push('연구 제목');
- if(!fitOne($('pAuthors'),13,10,4))bad.push('연구자');
+ if($('pTitle').scrollWidth>$('pTitle').clientWidth+2)bad.push('연구 제목');
+ if($('pAuthors').scrollWidth>$('pAuthors').clientWidth+2)bad.push('연구자');
  for(const [id,name] of [['pReferenceText','참고문헌'],['pContributionText','연구자별 기여']]){const el=$(id);if(el&&el.getClientRects().length&&!fitOne(el,11,8.5))bad.push(name);}
  return [...new Set(bad)];
 }
+let headerHeight=130;
+let omittedVariables=false;
+function fitHeader(){
+ const header=poster.querySelector('.poster-header'),title=$('pTitle'),authors=$('pAuthors');
+ title.style.setProperty('max-height','none','important');
+ authors.style.setProperty('max-height','none','important');
+ title.style.fontSize='28px';authors.style.fontSize='12px';
+ headerHeight=Math.max(130,Math.ceil(23+poster.querySelector('.poster-school').offsetHeight+9+title.offsetHeight+7+authors.offsetHeight+15));
+ header.style.setProperty('height',headerHeight+'px','important');
+}
+function methodsOverflow(minSize){
+ const area=$('pMethods');if(!area)return false;
+ const parts=[...area.children].filter(p=>p.getClientRects().length);
+ return !fitGroup(area,parts,13,minSize);
+}
 function reflow(){
  if(busy)return;busy=true;try{
-  renderPhotos();renderCompositeSections();const layoutWarnings=optionalSectionLayout();renderPhotos();const bad=[...new Set([...analyze(),...layoutWarnings])];lastWarning=bad.join(' · ');
+  omittedVariables=false;
+  renderPhotos();renderCompositeSections();fitHeader();
+  // Both modes use the whole sheet. The button only changes how discussion cards are distributed.
+  poster.classList.add('poster-auto-fit');
+  const warnings=optionalSectionLayout();
+  let layoutWarnings=autoFit?warnings:layoutAutoFit();
+  if(getFieldValue('variables').trim()&&methodsOverflow(11)){
+   const part=$('pMethods')?.querySelector('[data-item-key="variables"]');
+   if(part){
+    part.style.display='none';omittedVariables=true;
+    const node=$('pMethods');
+    node.style.setProperty('grid-template-rows',[...node.children].filter(p=>p.style.display!=='none').map(()=>'max-content').join(' '),'important');
+    layoutWarnings=layoutAutoFit();
+   }
+  }
+  renderPhotos();
+  const bad=[...new Set([...analyze(),...layoutWarnings])];lastWarning=bad.join(' · ');
   const status=$('posterFitStatus');
   if(status){
    status.classList.toggle('problem',!!bad.length);
-   status.textContent=bad.length?'⚠ 내용이 너무 많아 잘릴 수 있는 항목: '+bad.join(' · ')+'. 해당 내용을 줄이거나 [▦ 배치 바꾸기]로 기본 배치를 사용하세요. 이 상태에서는 출력할 수 없습니다.':(layoutNote&&Date.now()<layoutNoteUntil?layoutNote:(autoFit?'✓ 균형 배치 · 연구 내용을 두 열에 빈틈없이 배치했습니다. 입력 내용은 변경하지 않았습니다.':'✓ A1 세로 1장으로 정리되었습니다.'+(emptyShare()>0.18?' 빈 공간이 많으면 [▦ 배치 바꾸기]를 눌러 보세요.':' 각 항목의 글자 크기를 내용량에 맞춰 자동 조절했습니다.')));
+   status.textContent=bad.length?'⚠ 다음 항목의 내용이 A1 한 장에 들어가지 않습니다: '+bad.join(' · ')+'. 내용을 줄여 주세요. 잘린 상태로는 출력하지 않습니다.':
+    '✓ A1 세로 1장 · 내용량에 맞춰 칸 높이와 글자 크기를 조절했습니다.'+(omittedVariables?' 재료·실험 절차를 우선 표시하기 위해 변인 설명만 포스터에서 생략했습니다. 입력 내용과 백업에는 그대로 남아 있습니다.':'');
   }
  }finally{busy=false;}
 }
+
 function schedule(){if(paintQueued)return;paintQueued=true;requestAnimationFrame(()=>{paintQueued=false;reflow();});}
 recalculateCaps();
 const observer=new MutationObserver(schedule);observer.observe(poster,{subtree:true,childList:true,characterData:true});
@@ -648,3 +669,4 @@ const importEl=$('loadJsonFile');if(importEl)importEl.addEventListener('change',
 window.__einsteinPosterV3={collect,photos,photoSizes,reflow,exportReady,download,layoutMode:()=>autoFit?'balanced':'basic',setLayout:m=>m==='auto'?chooseBestLayout():applyLayout(m==='balanced')};
 schedule();
 })();
+
