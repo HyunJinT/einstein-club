@@ -13,6 +13,8 @@ const SETTINGS = Object.freeze({
   // 파일 1개당 최대 용량. Apps Script 웹앱 요청 한도(약 50MB)와 base64 증가분(약 4/3배)을 고려한 값입니다.
   maxBytes: {report: 15 * 1024 * 1024, presentation: 30 * 1024 * 1024},
   scriptMaxChars: 30000,
+  // 분할 업로드 조각 크기(원본 바이트). 3의 배수여야 조각별 base64를 그대로 이어 붙일 수 있습니다.
+  chunkBytes: 3 * 1024 * 1024,
   rootFolderName: '2026_은행고_RNE_최종결과물',
   // 한국시간 2026-12-01 00:00 및 2026-12-18 00:00부터 각 제출 접수 중단
   deadlinesUtcMs: {report: 1796050800000, presentation: 1797519600000}
@@ -39,6 +41,9 @@ function doPost(e) {
     if (body.action === 'delete') {
       processDeletion_(body);
       return jsonResult_({ok: true, action: 'delete'});
+    }
+    if (body.action === 'chunk') {
+      return jsonResult_({ok: true, index: processChunk_(body)});
     }
     if (body.action === 'teacherDelete') {
       processTeacherDeletion_(body);
@@ -136,7 +141,9 @@ function processSubmission_(data) {
   }
 
   const fileName = String(data.fileName || '').replace(/[\\\/\r\n\t]/g, '_').trim().slice(0, 180);
-  const fileBase64 = String(data.fileBase64 || '');
+  const fileBase64 = data.chunkCount !== undefined && !teacher
+    ? assembleChunks_(id, type, requestId, data.chunkCount)
+    : String(data.fileBase64 || '');
   const extensions = type === 'report' ? ['pdf','hwpx','hwp','docx'] : ['pptx','ppt','pdf'];
   const ext = (fileName.split('.').pop() || '').toLowerCase();
   if (!extensions.includes(ext)) throw new Error('허용되지 않은 파일 형식입니다.');
@@ -316,6 +323,73 @@ function renderPrivateFile_(body) {
     'else document.getElementById("notice").textContent="이 형식은 브라우저 미리보기가 지원되지 않을 수 있습니다. 다운로드한 후 해당 프로그램에서 열어 주세요.";' +
     '<\/script></body></html>';
   return HtmlService.createHtmlOutput(html).setTitle('R&E 제출 파일: ' + filename);
+}
+
+/**
+ * 분할 업로드: 학생 PIN 세션을 확인한 뒤 base64 조각을 임시 폴더에 텍스트 파일로 보관합니다.
+ * 마지막 제출 요청(chunkCount 포함)에서 조각을 이어 붙여 하나의 파일로 저장하고 조각은 휴지통으로 보냅니다.
+ */
+function processChunk_(body) {
+  const id = String(body.studentId || '');
+  const name = String(body.studentName || '').trim();
+  const type = String(body.type || '');
+  const token = String(body.idToken || '');
+  const authUid = String(body.authUid || '');
+  const requestId = String(body.requestId || '');
+  const index = Number(body.index), total = Number(body.total);
+  if (!/^[0-9]{5}$/.test(id) || !name || name.length > 40) throw new Error('학생 정보 오류');
+  if (type !== 'report' && type !== 'presentation') throw new Error('제출 종류 오류');
+  if (!/^[a-zA-Z0-9-]{16,80}$/.test(requestId)) throw new Error('요청 식별자 오류');
+  if (!/^[A-Za-z0-9_-]{12,130}$/.test(authUid) || !token || token.length > 5000) throw new Error('로그인 정보 오류');
+  const maxChunks = Math.ceil(SETTINGS.maxBytes[type] / SETTINGS.chunkBytes);
+  if (!Number.isInteger(total) || total < 1 || total > maxChunks || !Number.isInteger(index) || index < 0 || index >= total) {
+    throw new Error('파일 용량이 제한을 초과했거나 조각 정보가 잘못되었습니다.');
+  }
+  const data = String(body.data || '');
+  if (!data || data.length > Math.ceil(SETTINGS.chunkBytes * 4 / 3) + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+    throw new Error('파일 조각 인코딩 오류');
+  }
+  if (index < total - 1 && data.length !== SETTINGS.chunkBytes * 4 / 3) throw new Error('파일 조각 크기 오류');
+  const session = firebaseRead_('sessions/' + id + '/' + authUid, token);
+  if (!session || session.name !== name) throw new Error('PIN 인증 세션이 만료되었습니다. 다시 로그인하세요.');
+  ensureSubmissionOpen_(type);
+  const folder = getTempFolder_();
+  const fileName = chunkName_(id, type, requestId, index);
+  const same = folder.getFilesByName(fileName);
+  while (same.hasNext()) same.next().setTrashed(true);
+  folder.createFile(fileName, data, MimeType.PLAIN_TEXT);
+  return index;
+}
+
+function assembleChunks_(id, type, requestId, chunkCount) {
+  const total = Number(chunkCount);
+  const maxChunks = Math.ceil(SETTINGS.maxBytes[type] / SETTINGS.chunkBytes);
+  if (!Number.isInteger(total) || total < 1 || total > maxChunks) throw new Error('조각 개수 오류');
+  const folder = getTempFolder_();
+  const parts = [], used = [];
+  try {
+    for (let i = 0; i < total; i++) {
+      const files = folder.getFilesByName(chunkName_(id, type, requestId, i));
+      if (!files.hasNext()) throw new Error('전송된 파일 조각이 누락되었습니다(' + (i + 1) + '/' + total + '). 다시 제출해 주세요.');
+      const f = files.next();
+      used.push(f);
+      parts.push(f.getBlob().getDataAsString());
+    }
+    return parts.join('');
+  } finally {
+    used.forEach(function(f) { try { f.setTrashed(true); } catch (ignored) {} });
+  }
+}
+
+function chunkName_(id, type, requestId, index) {
+  return 'RNECHUNK_' + type + '_' + id + '_' + requestId + '_' + index + '.txt';
+}
+
+function getTempFolder_() {
+  return getOrMakeFolder_('RNE_TEMP_FOLDER_ID', function() {
+    const rootId = getSubmissionFolder_('report').getParents().next().getId();
+    return DriveApp.getFolderById(rootId).createFolder('99_업로드_임시조각(자동삭제)');
+  });
 }
 
 function firebaseRead_(path, token) {
