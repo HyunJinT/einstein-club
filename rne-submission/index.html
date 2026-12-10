@@ -321,8 +321,7 @@ async function pollDriveRecord(type,id,requestId){
  }
  throw new Error('Google Drive의 제출 확인이 완료되지 않았습니다. 다시 제출하기 전에 로그인하여 제출 현황을 확인하고, 문제가 지속되면 교사에게 문의하세요.');
 }
-const CHUNK_BYTES=3*1024*1024; // 3의 배수여야 조각별 base64를 이어 붙일 수 있습니다.
-const PARALLEL_UPLOADS=3;
+const CHUNK_BYTES=4*1024*1024; // 서버 SETTINGS.chunkBytes와 같아야 합니다(Google Drive 규칙상 256KB의 배수).
 function blobAsBase64(blob){
  return new Promise((resolve,reject)=>{
   const reader=new FileReader();
@@ -366,25 +365,25 @@ async function uploadToGoogleDrive(file,type,details){
  const started=Date.now();let sent=0,next=0;
  $('uploadProgress').textContent='이 화면을 닫거나 새로고침하지 마세요.';
  setUploadBar(1,'전송 준비 중 · '+file.name+' ('+sizeMb+' MB)');
- // 파일을 3MB 조각으로 나눠 동시에 3개씩 보내고, 조각이 끝날 때마다 진행률을 갱신합니다.
- // 업로드 구간이 전체의 0~92%, 서버 저장이 92~100%입니다.
+ // 파일을 4MB 조각으로 나눠 순서대로 보냅니다. 서버는 조각을 받는 즉시 Google Drive 파일에 이어 씁니다.
+ // 조각이 끝날 때마다 진행률을 갱신합니다(전송·저장 0~95%, 제출 기록 갱신 95~100%).
  const worker=async()=>{
   while(next<total){
    const index=next++;
    const part=file.slice(index*CHUNK_BYTES,Math.min(file.size,(index+1)*CHUNK_BYTES));
    const data=await blobAsBase64(part);
    for(let attempt=1;;attempt++){
-    try{await postToServer({...auth,action:'chunk',index,total,data});break;}
+    try{await postToServer({...auth,action:'chunk',index,total,data,fileName:file.name,fileSize:file.size});break;}
     catch(e){if(!e.retry||attempt>=3)throw e;await new Promise(r=>setTimeout(r,1500*attempt));}
    }
    sent+=part.size;
    const elapsed=(Date.now()-started)/1000,rate=sent/Math.max(elapsed,0.5);
    const left=(file.size-sent)/Math.max(rate,1);
-   setUploadBar(2+90*sent/file.size,'전송 중 · '+(sent/1048576).toFixed(1)+' / '+sizeMb+' MB'+(sent<file.size?' · 남은 시간 약 '+formatSeconds(left):''));
+   setUploadBar(2+93*sent/file.size,'전송 중 · '+(sent/1048576).toFixed(1)+' / '+sizeMb+' MB'+(sent<file.size?' · 남은 시간 약 '+formatSeconds(left):''));
   }
  };
- await Promise.all(Array.from({length:Math.min(PARALLEL_UPLOADS,total)},worker));
- setUploadBar(93,'Google Drive에 파일을 저장하는 중 · 잠시만 기다려 주세요.');
+ await worker();
+ setUploadBar(96,'제출 기록을 저장하는 중 · 거의 완료되었습니다.');
  await postToServer({...details,...auth,fileName:file.name,fileSize:file.size,chunkCount:total});
  setUploadBar(98,'저장 결과 확인 중');
  const record=await pollDriveRecord(type,student.id,requestId);
