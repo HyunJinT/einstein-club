@@ -364,6 +364,10 @@ function processChunk_(body) {
   if (!/^[a-zA-Z0-9-]{16,80}$/.test(requestId)) throw new Error('요청 식별자 오류');
   if (!/^[A-Za-z0-9_-]{12,130}$/.test(authUid) || !token || token.length > 5000) throw new Error('로그인 정보 오류');
   const limit = SETTINGS.maxBytes[type], chunk = SETTINGS.chunkBytes;
+  if (body.fileSize === undefined || body.fileName === undefined) {
+    // 예전 버전 페이지(브라우저 캐시)에서 보낸 요청입니다.
+    throw new Error('제출 페이지가 업데이트되었습니다. Ctrl+F5(맥은 Cmd+Shift+R)를 눌러 새로고침한 뒤 다시 제출해 주세요.');
+  }
   if (!Number.isInteger(fileSize) || fileSize < 1 || fileSize > limit) {
     throw new Error('파일은 ' + Math.round(limit / 1048576) + 'MB 이하여야 합니다.');
   }
