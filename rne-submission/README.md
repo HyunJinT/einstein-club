@@ -20,6 +20,18 @@ GitHub Pages의 `index.html`은 이 저장소에 반영하면 화면에 배포�
 
 
 
+## 발표대본(선택, 텍스트) 및 발표자료 용량 확대 (2026-12-10)
+
+- 모둠별 발표자료 제출 화면에 **발표대본 입력칸(선택)**을 추가했습니다. 파일 첨부가 아니라 텍스트로 입력하며 최대 30,000자입니다. 발표자료(PPT) 파일은 계속 필수입니다.
+- 대본은 `presentations/{학번}/scriptText`에 저장되며, 학생은 기한 전까지 수정할 수 있습니다.
+- 교사용 페이지의 각 발표자료 카드에서 **발표대본 보기**를 펼쳐 확인하고 **대본 복사**로 복사할 수 있습니다. 입력하지 않은 모둠은 "발표대본: 미입력"으로 표시됩니다.
+- 발표자료 용량 한도를 **15MB → 30MB**로 늘렸습니다(보고서는 15MB 유지). Apps Script 웹앱 요청 한도(약 50MB)에서 base64 증가분(약 1.33배)을 고려한 실용적 최대값입니다.
+
+**필수 운영 반영 (GitHub 반영 전에 먼저 진행):**
+1. R&E Apps Script 프로젝트의 Code.gs를 [최신 Code.gs](./Code.gs)로 전체 교체 → **배포 → 배포 관리 → 기존 배포 편집 → 새 버전 → 배포** (/exec URL 유지).
+2. [Firebase Realtime Database Rules](https://console.firebase.google.com/project/eunhaeng/database)를 [최신 규칙](./firebase-database.rules.json)으로 전체 교체 후 게시.
+3. 테스트 학번 20000으로 20MB 내외 PPT + 발표대본 제출 → 대본만 수정 저장 → 교사 화면에서 대본 확인.
+
 ## 신규 교사용 개별 삭제 및 두 제출물 독립 마감 (2026-11-15)
 
 교사용 화면에서 개인 최종보고서와 모둠별 발표자료에 **서로 독립적인 제출 마감/해제** 버튼을 추가했습니다.
@@ -41,7 +53,7 @@ GitHub Pages의 `index.html`은 이 저장소에 반영하면 화면에 배포�
 - **Firebase Authentication (익명/Google)**: 최초 6자리 PIN, PIN 재로그인, 교사 Google 계정 인증
 - **Firebase Realtime Database (Spark 무료 요금제)**: 학생 정보, PIN 인증 세션, 제출 현황, 마감 및 PIN 초기화
 - **Google Apps Script (소유자 권한으로 실행)**: 학생 인증 확인 후 Drive 파일 업로드 및 Firebase 제출 기록 반영
-- **소유자 Google Drive 비공개 폴더**: PDF, HWPX, HWP, DOCX 보고서와 PPTX, PPT, PDF 발표자료 (파일당 최대 15MB)
+- **소유자 Google Drive 비공개 폴더**: PDF, HWPX, HWP, DOCX 보고서와 PPTX, PPT, PDF 발표자료 (보고서 15MB, 발표자료 30MB) · 발표대본은 텍스트로 DB에 저장
 - **사용하지 않음**: Firebase Storage 및 Blaze 요금제
 
 교사용 페이지에는 제출물 열람, 제출 항목별 수동 마감/해제, 선택한 제출물 삭제, 학생 PIN 초기화 기능이 있습니다. PIN 초기화는 기존 제출물/파일을 변경하지 않습니다.

@@ -10,7 +10,9 @@
 const SETTINGS = Object.freeze({
   databaseUrl: 'https://eunhaeng-default-rtdb.asia-southeast1.firebasedatabase.app',
   root: 'rneSubmission2026',
-  maxBytes: 15 * 1024 * 1024,
+  // 파일 1개당 최대 용량. Apps Script 웹앱 요청 한도(약 50MB)와 base64 증가분(약 4/3배)을 고려한 값입니다.
+  maxBytes: {report: 15 * 1024 * 1024, presentation: 30 * 1024 * 1024},
+  scriptMaxChars: 30000,
   rootFolderName: '2026_은행고_RNE_최종결과물',
   // 한국시간 2026-12-01 00:00 및 2026-12-18 00:00부터 각 제출 접수 중단
   deadlinesUtcMs: {report: 1796050800000, presentation: 1797519600000}
@@ -27,8 +29,8 @@ function doPost(e) {
       throw new Error('요청 본문이 없습니다.');
     }
     const payload = e.parameter && e.parameter.payload;
-    if (e.postData.contents.length > 23000000) {
-      throw new Error('전송 크기가 너무 큽니다. 파일을 15MB 이하로 줄여 주세요.');
+    if (e.postData.contents.length > 45000000) {
+      throw new Error('전송 크기가 너무 큽니다. 발표자료는 30MB, 보고서는 15MB 이하로 줄여 주세요.');
     }
     const body = JSON.parse(payload || e.postData.contents);
     if (body.action === 'view') {
@@ -112,6 +114,10 @@ function processSubmission_(data) {
     const teamTitle = String(data.teamTitle || '').trim();
     if (!teamTitle || teamTitle.length > 150) throw new Error('연구주제를 입력하세요.');
     newData.teamTitle = teamTitle;
+    // 발표대본(선택): 파일이 아닌 텍스트로 제출 기록에 함께 저장합니다.
+    const scriptText = String(data.scriptText || '').replace(/\r\n/g, '\n');
+    if (scriptText.length > SETTINGS.scriptMaxChars) throw new Error('발표대본은 30,000자 이내로 입력하세요.');
+    if (scriptText.trim()) newData.scriptText = scriptText;
     const members = data.members;
     if (!Array.isArray(members) || members.length < 1 || members.length > 35) throw new Error('모둠원 명단을 확인하세요.');
     const ids = {};
@@ -134,11 +140,12 @@ function processSubmission_(data) {
   const extensions = type === 'report' ? ['pdf','hwpx','hwp','docx'] : ['pptx','ppt','pdf'];
   const ext = (fileName.split('.').pop() || '').toLowerCase();
   if (!extensions.includes(ext)) throw new Error('허용되지 않은 파일 형식입니다.');
-  if (!fileBase64 || fileBase64.length > Math.ceil(SETTINGS.maxBytes * 4 / 3) + 16 || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileBase64)) {
+  const limit = SETTINGS.maxBytes[type];
+  if (!fileBase64 || fileBase64.length > Math.ceil(limit * 4 / 3) + 16 || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileBase64)) {
     throw new Error('파일 크기 또는 인코딩 오류');
   }
   const bytes = Utilities.base64Decode(fileBase64);
-  if (!bytes.length || bytes.length > SETTINGS.maxBytes) throw new Error('파일은 15MB 이하여야 합니다.');
+  if (!bytes.length || bytes.length > limit) throw new Error('파일은 ' + Math.round(limit / 1048576) + 'MB 이하여야 합니다.');
   const contentTypes = {
     pdf:'application/pdf',
     hwp:'application/x-hwp',
@@ -292,7 +299,7 @@ function renderPrivateFile_(body) {
   const file = DriveApp.getFileById(record.file.driveId);
   if (!isSubmissionFile_(file, account)) throw new Error('제출 파일을 확인할 수 없습니다.');
   const blob = file.getBlob();
-  if (blob.getBytes().length > SETTINGS.maxBytes) throw new Error('파일이 미리보기 제한 크기를 초과했습니다.');
+  if (blob.getBytes().length > SETTINGS.maxBytes.presentation) throw new Error('파일이 미리보기 제한 크기를 초과했습니다.');
   const filename = String(record.file.name || file.getName());
   const ext = (filename.split('.').pop() || '').toLowerCase();
   const mime = ext === 'pdf' ? 'application/pdf' : (blob.getContentType() || 'application/octet-stream');
