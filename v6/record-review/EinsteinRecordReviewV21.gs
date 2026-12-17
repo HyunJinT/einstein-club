@@ -12,7 +12,9 @@ function renderEinsteinRecordReviewV21_() {
 function einsReviewIdentityV21_(session) {
   // Never accept the initial access code, a browser-supplied identity, or a plain student ID.
   if (typeof session !== 'string' || !/^U[0-9A-F]{64}$/.test(session)) throw new Error('다시 로그인해 주세요.');
-  const user = lookupEinsteinStudentByCode(session);
+  // Integration must use a review-only session resolver that validates the
+  // same existing session, expiration and epoch policy without loading activity data.
+  const user = einsReviewResolveStudentSessionV24_(session);
   if (!user || !/^[12]\d{4}$/.test(String(user.studentId || '')) || !String(user.name || '').trim()) {
     throw new Error('본인 인증 정보가 올바르지 않습니다. 다시 로그인해 주세요.');
   }
@@ -21,7 +23,9 @@ function einsReviewIdentityV21_(session) {
 
 function einsReviewCanEditActivityV21_(identity) {
   const allowed = String(PropertiesService.getScriptProperties().getProperty(EIN_REVIEW_V21_ACTIVITY_PROP_) || '').trim();
-  return /^[12]\d{4}$/.test(allowed) && !!identity && String(identity.studentId) === allowed;
+  if (!/^[12]\d{4}$/.test(allowed) || !identity || String(identity.studentId) !== allowed) return false;
+  const match = einsReviewRowV21_(identity);
+  return !!match && !String(match.vals[2] || '').trim();
 }
 
 // Wire this guard into each student activity read/write entry point after
@@ -78,7 +82,7 @@ function loginEinsteinRecordReviewV21(id,password) {
   if (typeof id !== 'string' || !/^[12]\d{4}$/.test(id) || typeof password !== 'string' || password.length < 1 || password.length > 1024) throw new Error('학번과 비밀번호를 확인해 주세요.');
   // Reuse existing credential verification and its throttling/session machinery.
   // Do not create, reset, or alter any student's password here.
-  const auth = loginEinsteinStudentPasswordV14(id,password);
+  const auth = einsReviewVerifyExistingPasswordV24_(id,password);
   const identity = einsReviewIdentityV21_(auth && auth.session);
   if (identity.studentId !== id) throw new Error('다시 로그인해 주세요.');
   return { session:auth.session, review:einsReviewResponseV21_(identity,einsReviewRowV21_(identity)) };

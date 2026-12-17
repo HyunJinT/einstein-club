@@ -9,8 +9,8 @@ const context={
  Utilities:{DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(alg,s)=>[...crypto.createHash(alg).update(s).digest()]},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
  ScriptApp:{getService:()=>({getUrl:()=> 'https://script.google.com/macros/s/fake/exec'})},
- lookupEinsteinStudentByCode:t=>users[t],
- loginEinsteinStudentPasswordV14:(id,pw)=>{const t=Object.keys(users).find(t=>users[t].studentId===id);if(!t||pw!=='demo')throw Error('bad auth');return {session:t,profile:users[t]};}
+ einsReviewResolveStudentSessionV24_:t=>users[t],
+ einsReviewVerifyExistingPasswordV24_:(id,pw)=>{const t=Object.keys(users).find(t=>users[t].studentId===id);if(!t||pw!=='demo')throw Error('bad auth');return {session:t,profile:users[t]};}
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(__dirname+'/EinsteinRecordReviewV21.gs','utf8'),context);
@@ -42,4 +42,6 @@ assert.throws(()=>call('saveEinsteinRecordReviewV21',t1,a.review.version,'이대
 assert.equal(call('getEinsteinRecordReviewV21',t1).previousVersion,true);
 rows['2학년'][1][2]='Teacher wrote now';
 assert.equal(call('getEinsteinRecordReviewV21',t3).body,'Teacher wrote now');
+assert.equal(call('getEinsteinRecordReviewV21',t3).activityUrl,undefined);
+assert.throws(()=>call('einsReviewAssertActivityEditV21_',t3));
 console.log('PASS: authentication, own record only, pending records, single allowed editor, feedback save, formula injection, stale revision, teacher update, body unchanged.');
