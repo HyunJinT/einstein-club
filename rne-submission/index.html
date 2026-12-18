@@ -75,10 +75,10 @@ main{max-width:960px;margin:0 auto;padding:26px 18px 65px}.hero{border-radius:22
 <div class="teacherControls" style="margin-top:10px"><div><strong>모둠별 발표자료</strong><div id="teacherPresentationStatus" class="small"></div></div><button id="closePresentationButton" class="btn danger" type="button">발표자료 제출 마감</button></div>
 <div class="info">각 항목은 개별 마감하며, 정해진 제출기한이 지나면 수동 마감 해제 후에도 새 제출은 불가능합니다. 자료의 삭제 버튼은 선택한 제출 기록과 해당 Google Drive 파일만 삭제하며 학생 PIN이나 다른 제출물은 유지합니다.</div>
 <div class="listbox"><h3>교사 대리 제출 (마감 이후 가능)</h3><div class="grid"><div class="field"><label for="proxyId">학번</label><input id="proxyId" class="input" maxlength="5" inputmode="numeric"></div><div class="field"><label for="proxyName">이름</label><input id="proxyName" class="input" maxlength="40"></div></div><div class="field"><label for="proxyCareer">희망 진로 (선택)</label><input id="proxyCareer" class="input" maxlength="150" placeholder="미입력 시 미확인"></div><div class="field"><label for="proxyFile">보고서 파일 (15MB 이하)</label><input id="proxyFile" class="input" type="file"></div><button id="proxyUpload" class="btn primary" type="button">교사 대리 제출</button><div id="proxyProgress" class="small" aria-live="polite"></div></div>
-<div class="buttonbar"><button id="zipOriginal" class="btn" type="button">원본 전체 ZIP 다운로드</button><button id="zipPdf" class="btn primary" type="button">PDF 일괄 다운로드 (변환 가능한 파일)</button></div><p class="small">HWP/HWPX 및 변환 실패 문서는 원본 ZIP에서 내려받아 한글 프로그램으로 PDF 변환하세요. PDF ZIP에는 실패 목록이 포함됩니다. 대용량은 Drive 원본 폴더에서 다운로드하세요.</p>
+<div class="buttonbar"><button id="zipOriginal" class="btn" type="button">보고서 원본 전체 ZIP 다운로드</button><button id="zipPdf" class="btn primary" type="button">보고서 PDF 일괄 다운로드 (변환 가능한 파일)</button></div><p class="small">HWP/HWPX 및 변환 실패 문서는 원본 ZIP에서 내려받아 한글 프로그램으로 PDF 변환하세요. PDF ZIP에는 실패 목록이 포함됩니다. 대용량은 Drive 원본 폴더에서 다운로드하세요.</p>
 <div class="field"><label for="teacherSearch">학생 검색</label><input id="teacherSearch" class="input" placeholder="학번, 이름, 진로, 모둠원 또는 연구주제로 검색"></div>
 <h3>개인별 최종 보고서 <span id="reportCount" class="status">0건</span></h3><div id="teacherReports" class="records"></div>
-<div class="divider"></div><h3>모둠별 발표자료 <span id="pptCount" class="status">0건</span></h3><div id="teacherPpts" class="records"></div>
+<div class="divider"></div><h3>모둠별 발표자료 <span id="pptCount" class="status">0건</span></h3><div class="buttonbar" style="margin:0 0 6px"><button id="zipPresentation" class="btn primary" type="button">발표자료 전체 ZIP 다운로드</button></div><p class="small" style="margin:0 0 14px">검색 조건과 관계없이 제출된 모든 모둠의 PPT/PPTX/PDF 원본을 압축합니다. 용량이 크면 ZIP을 여러 개로 나누어 제공합니다.</p><div id="teacherPpts" class="records"></div>
 <div class="divider"></div><h3>학생 PIN 관리</h3><p class="muted">PIN을 잊은 학생만 초기화하세요. 초기화된 학생은 학번·이름 입력 후 새 PIN을 설정할 수 있습니다.</p><div id="teacherAccounts" class="records"></div>
 </section>
 <footer>2026 은행고등학교 · R&E 최종 결과물 제출 · 모든 시각은 한국 표준시 기준</footer>
@@ -149,7 +149,7 @@ async function refreshClosed(){
  return manualClosed;
 }
 function errorMessage(e){const s=String(e?.code||'')+' '+String(e?.message||e);if(/permission.denied/i.test(s))return 'Firebase 보안 규칙이 요청을 거부했습니다. 계정 또는 제출 마감 상태를 확인하세요. 최초 설치 시 관리자에게 규칙 설정을 요청해야 합니다.';if(/storage\/unauthorized/i.test(s))return 'Google Drive 업로드 연결 설정이 필요합니다.';return String(e?.message||e);}
-function setBusy(v){busy=v;['checkAccount','pinSubmit','saveSubmit','replaceReportFileButton','googleLogin','closeReportButton','closePresentationButton','otherKind','studentLogout','homeButton','teacherButton'].forEach(id=>{if($(id))$(id).disabled=v;});}
+function setBusy(v){busy=v;['checkAccount','pinSubmit','saveSubmit','replaceReportFileButton','googleLogin','closeReportButton','closePresentationButton','zipPresentation','otherKind','studentLogout','homeButton','teacherButton'].forEach(id=>{if($(id))$(id).disabled=v;});}
 async function run(fn){if(busy)return;setBusy(true);try{await fn();}catch(e){tell(errorMessage(e));}finally{setBusy(false);}}
 function openKind(x){kind=x;if(student){void run(showStudent);return;}$('loginTitle').textContent=x==='report'?'최종 보고서 제출 · 학생 로그인':'발표자료 제출 · 대표학생 로그인';$('pinArea').hidden=true;$('studentId').value='';$('studentName').value='';show('loginView');}
 function pinMode(mode){credentialMode=mode;$('pinArea').hidden=false;$('pinConfirmWrap').hidden=mode==='login';$('pinSubmit').textContent=mode==='login'?'PIN 로그인':'PIN 설정하고 시작하기';$('pinTitle').textContent=mode==='login'?'PIN 입력':'새 PIN 설정';$('pinHint').textContent=mode==='login'?'기존에 설정한 숫자 6자리 PIN을 입력하세요.':'본인만 아는 숫자 6자리 PIN을 새로 설정하고 다시 입력하세요.';$('pinInput').value='';$('pinConfirm').value='';$('pinInput').focus();}
@@ -635,6 +635,20 @@ async function downloadTeacherZip(pdfOnly){
  if(!popup)throw Error('팝업을 허용하세요.');
  try{const c=await ready(),user=c.auth.currentUser;if(!user||user.isAnonymous)throw Error('교사 로그인 필요');popup.document.body.textContent='비공개 ZIP 생성 중';postToDriveServer({action:'teacherZip',pdfOnly,idToken:await user.getIdToken(true)},windowName);}catch(e){popup.close();throw e;}
 }
+async function downloadPresentationZip(){
+ if($('teacherView').hidden||!teacherRecords)throw Error('교사 Google 로그인 필요');
+ if(!Object.keys(teacherRecords.presentations||{}).length)throw Error('다운로드할 발표자료가 없습니다.');
+ const name='rnePresentationZip'+Date.now(),popup=window.open('about:blank',name);
+ if(!popup)throw Error('팝업이 차단되었습니다. 이 사이트의 팝업을 허용하세요.');
+ try{
+  popup.document.title='R&E 발표자료 ZIP';
+  popup.document.body.textContent='모둠별 발표자료 원본 ZIP 생성 중입니다. 잠시만 기다려 주세요.';
+  const c=await ready(),user=c.auth.currentUser;
+  if(!user||user.isAnonymous)throw Error('교사 Google 로그인 필요');
+  postToDriveServer({action:'teacherPresentationZip',idToken:await user.getIdToken(true)},name);
+ }catch(e){popup.close();throw e;}
+}
+$('zipPresentation').addEventListener('click',()=>run(downloadPresentationZip));
 $('zipOriginal').addEventListener('click',()=>run(()=>downloadTeacherZip(false)));
 $('zipPdf').addEventListener('click',()=>run(()=>downloadTeacherZip(true)));
 $('closeReportButton').addEventListener('click',()=>run(()=>teacherToggle('report')));

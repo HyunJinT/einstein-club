@@ -51,6 +51,7 @@ function doPost(e) {
     }
     if (body.action === 'teacherUpload') return jsonResult_({ok:true, requestId:processSubmission_(body).requestId});
     if (body.action === 'teacherZip') return teacherZip_(body);
+    if (body.action === 'teacherPresentationZip') return teacherPresentationZip_(body);
     const result = processSubmission_(body);
     return jsonResult_({ok: true, requestId: result.requestId});
   } catch (err) {
@@ -548,4 +549,57 @@ function teacherZip_(body) {
   const zip = folder.createFile(Utilities.zip(blobs,'R&E최종보고서_'+(body.pdfOnly?'PDF':'원본')+'_'+Date.now()+'.zip'));
   const url = 'https://drive.google.com/file/d/'+zip.getId()+'/view';
   return HtmlService.createHtmlOutput('<p>비공개 ZIP 생성 완료. 실패 '+failures.length+'건. ZIP 내부 실패 목록을 확인하세요.</p><a target="_blank" rel="noopener" href="'+url+'">ZIP 열기 / 다운로드</a><p>다운로드 후 생성된 ZIP은 필요 시 Drive에서 삭제하세요.</p>');
+}
+
+// 교사용 발표자료 원본 일괄 ZIP: Firebase 교사 권한 검증 후 등록된 발표 파일만 읽습니다.
+function teacherPresentationZip_(body) {
+  const token = String(body.idToken || '');
+  if (!token || token.length > 6000) throw new Error('교사 인증 필요');
+  firebaseRead_('accounts', token);
+  const records = firebaseRead_('presentations', token) || {};
+  const ids = Object.keys(records).sort();
+  if (!ids.length) throw new Error('다운로드할 발표자료가 없습니다.');
+  const source = getSubmissionFolder_('presentation');
+  const target = source.getParents().next();
+  const timestamp = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd_HHmmss') + '_' + Date.now();
+  const limit = 40 * 1024 * 1024;
+  const failures = [], archives = [];
+  let blobs = [], bytes = 0, included = 0;
+  function flush() {
+    if (!blobs.length) return;
+    const part = archives.length + 1;
+    const name = 'R&E_발표자료_원본_' + timestamp + '_part' + part + '.zip';
+    const file = target.createFile(Utilities.zip(blobs, name));
+    archives.push({id: file.getId(), name: name, count: blobs.length});
+    included += blobs.length;
+    blobs = []; bytes = 0;
+  }
+  ids.forEach(function(id) {
+    const r = records[id] || {};
+    let blob, size, filename;
+    try {
+      if (!r.file || !r.file.driveId) throw new Error('첨부파일 없음');
+      const f = DriveApp.getFileById(r.file.driveId);
+      if (f.isTrashed() || !isSubmissionFile_(f, {type:'presentation', id:id})) throw new Error('파일 경로 오류 또는 삭제됨');
+      const original = String(r.file.name || f.getName());
+      const ext = original.split('.').pop().toLowerCase();
+      if (!/^(pptx|ppt|pdf)$/.test(ext)) throw new Error('지원하지 않는 파일 형식');
+      filename = (id + ' ' + String(r.studentName || '') + ' ' + String(r.teamTitle || '발표자료')).replace(/[\\/:*?"<>|\r\n\t]/g, '_').trim().slice(0,150) + '.' + ext;
+      size = f.getSize();
+      if (size <= 0 || size > limit) throw new Error('빈 파일 또는 ZIP 처리 용량 초과');
+      blob = f.getBlob().setName(filename);
+    } catch (e) {
+      failures.push(id + ' ' + String(r.studentName || '') + ' : ' + String(e.message || e));
+      return;
+    }
+    if (bytes + size > limit) flush();
+    blobs.push(blob); bytes += size;
+  });
+  flush();
+  const esc = function(x) {return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
+  const links = archives.map(function(a) {
+    return '<p><a target="_blank" rel="noopener noreferrer" href="https://drive.google.com/uc?export=download&amp;id=' + encodeURIComponent(a.id) + '">' + esc(a.name) + ' 다운로드 (' + a.count + '건)</a></p>';
+  }).join('');
+  const errors = failures.length ? '<h3>다운로드 실패 목록</h3><ul>' + failures.map(function(x){return '<li>' + esc(x) + '</li>';}).join('') + '</ul>' : '';
+  return HtmlService.createHtmlOutput('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,sans-serif;max-width:760px;margin:35px auto;padding:0 18px;color:#213d54}a{color:#176f91;font-weight:bold;overflow-wrap:anywhere}</style></head><body><h1>모둠별 발표자료 ZIP</h1><p>전체 ' + ids.length + '건 중 ' + included + '건 준비 완료 · 실패 ' + failures.length + '건</p>' + links + (archives.length>1?'<p>전체 자료를 받으려면 위 ZIP 파일을 모두 다운로드하세요.</p>':'') + errors + '<p>원본은 변경하지 않았습니다. 생성된 ZIP은 비공개 Drive에 저장됩니다.</p><p><a target="_blank" rel="noopener noreferrer" href="https://drive.google.com/drive/folders/' + encodeURIComponent(source.getId()) + '">발표자료 원본 폴더 열기</a></p></body></html>').setTitle('R&E 발표자료 일괄 다운로드');
 }
