@@ -584,7 +584,7 @@ function teacherPresentationZip_(body) {
       const original = String(r.file.name || f.getName());
       const ext = original.split('.').pop().toLowerCase();
       if (!/^(pptx|ppt|pdf)$/.test(ext)) throw new Error('지원하지 않는 파일 형식');
-      filename = (id + ' ' + String(r.studentName || '') + ' ' + String(r.teamTitle || '발표자료')).replace(/[\\/:*?"<>|\r\n\t]/g, '_').trim().slice(0,150) + '.' + ext;
+      filename = (id + ' ' + String(r.studentName || '') + ' ' + String(r.teamTitle || '발표자료')).replace(/[\x00-\x1f\x7f\\/:*?"<>|]/g, '_').trim().slice(0,75) + '.' + ext;
       size = f.getSize();
       if (size <= 0 || size > limit) throw new Error('빈 파일 또는 ZIP 처리 용량 초과');
       blob = f.getBlob().setName(filename);
